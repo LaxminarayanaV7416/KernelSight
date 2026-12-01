@@ -1,6 +1,6 @@
-pub type ProcFSPID = u64;
+// pub type ProcFSPID = u64;
 
 pub enum PIDActions {
-    Add(ProcFSPID),
-    Remove(ProcFSPID),
+    Add(u64),
+    Remove(u64),
 }

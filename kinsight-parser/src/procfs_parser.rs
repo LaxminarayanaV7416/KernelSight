@@ -45,11 +45,11 @@ use std::time::Duration;
  */
 
 pub fn procfs_metrics_collector(
-    global_heart_rate: &'static u64,
     signaller: Arc<AtomicBool>, // dont clone we already cloned this sent it over here
     config: &LazyLock<Box<Config>>,
 ) -> Result<JoinHandle<()>> {
     let thread_builder = thread::Builder::new().name(PROCFS_ROOT_PARSER_THREAD_NAME.to_string());
+    let global_heart_rate = config.heart_beat;
     // this doesnt contain any hashmap for the pid tracking
 
     // we are wrapping the readers in refcell because of the
@@ -347,7 +347,7 @@ pub fn procfs_metrics_collector(
                 }
 
                 // Sleep after both successful and failed reads.
-                thread::sleep(Duration::from_millis(*global_heart_rate));
+                thread::sleep(Duration::from_millis(global_heart_rate));
             }
         })
         .map_err(|error| {

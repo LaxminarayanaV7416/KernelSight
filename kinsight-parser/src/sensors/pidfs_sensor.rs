@@ -14,7 +14,7 @@ use std::time::Duration;
 
 pub fn procfs_scrapper_sensor(
     transmitter: Sender<PIDActions>,
-    global_heart_beat: &'static u64,
+    global_heart_beat: u64,
     signaller: Arc<AtomicBool>, // dont clone we already cloned this sent it over here
 ) -> Result<JoinHandle<()>> {
     let mut prev_scrapper_state: HashSet<u64, KinsightHashBuild> = HashSet::default();
@@ -56,7 +56,7 @@ pub fn procfs_scrapper_sensor(
                 // }
                 std::mem::swap(&mut prev_scrapper_state, &mut current_scrapper_state);
                 current_scrapper_state.clear();
-                thread::sleep(Duration::from_millis(*global_heart_beat));
+                thread::sleep(Duration::from_millis(global_heart_beat));
             }
         })
         .map_err(|_| {

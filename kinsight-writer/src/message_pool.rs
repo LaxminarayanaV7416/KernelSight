@@ -53,3 +53,8 @@ pub fn initiate_mpsc_channel<T>() -> (Sender<Arc<RwLock<T>>>, Receiver<Arc<RwLoc
         channel::<Arc<RwLock<T>>>();
     (transmitter, receiver)
 }
+
+pub fn initiate_generic_mpsc_channel<T>() -> (Sender<T>, Receiver<T>) {
+    let (transmitter, receiver): (Sender<T>, Receiver<T>) = channel::<T>();
+    (transmitter, receiver)
+}

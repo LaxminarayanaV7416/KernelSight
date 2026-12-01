@@ -1,7 +1,9 @@
+mod kinsight;
 mod kinsight_utils;
 mod procfs_parser;
 mod procfs_pid_parser;
 mod sensors;
 mod utils;
 
+pub use kinsight::kinsight_initializer;
 pub use procfs_parser::procfs_metrics_collector;
