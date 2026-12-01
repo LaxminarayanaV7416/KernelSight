@@ -5,7 +5,6 @@ use super::utils::get_cpu_usage;
 use kinsight_common::KinsightDataParserTrait;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
-use kinsight_common::config::{Config, ProcFSConfigTrait};
 use kinsight_common::monotonic;
 use kinsight_common::procfs_constants::{
     PROC_LOADAVG_FILE_PATH, PROC_MEMINFO_FILE_PATH, PROC_NET_DEV_FILE_PATH,
@@ -46,10 +45,9 @@ use std::time::Duration;
 
 pub fn procfs_metrics_collector(
     signaller: Arc<AtomicBool>, // dont clone we already cloned this sent it over here
-    config: &LazyLock<Box<Config>>,
 ) -> Result<JoinHandle<()>> {
     let thread_builder = thread::Builder::new().name(PROCFS_ROOT_PARSER_THREAD_NAME.to_string());
-    let global_heart_rate = config.heart_beat;
+    let global_heart_rate: u64 = 1000;
     // this doesnt contain any hashmap for the pid tracking
 
     // we are wrapping the readers in refcell because of the
@@ -72,14 +70,6 @@ pub fn procfs_metrics_collector(
     let proc_net_dev_reader: RefCell<ProcFSNetDevReader> =
         RefCell::new(ProcFSNetDevReader::new(&PROC_NET_DEV_FILE_PATH)?);
 
-    let proc_stat_filter_map = config.procfs.stat.get_hashmap();
-    let proc_meminfo_filter_map = Box::new(config.procfs.meminfo.get_field_string_to_struct_ids());
-    let proc_loadavg_filter_map = config.procfs.loadavg.get_hashmap();
-    let proc_vmstat_filter_map = config.procfs.vmstat.get_hashmap();
-    let proc_pressure_cpu_filter_map = config.procfs.pressure.cpu.get_hashmap();
-    let proc_pressure_memory_filter_map = config.procfs.pressure.memory.get_hashmap();
-    let proc_net_dev_filter_map = config.procfs.net_dev.get_hashmap();
-
     let mut system_wide_metrics = Box::new(SystemWideMetrics::default());
     // TODO: for now capacity is hardcoded
     let system_metrics_msg_pool: MessagePool<SystemWideMetrics> = MessagePool::new(10);
@@ -100,37 +90,37 @@ pub fn procfs_metrics_collector(
 
                 let stat_read_status = {
                     let mut reader = proc_stat_reader.borrow_mut();
-                    reader.read_and_parse(&proc_stat_filter_map)
+                    reader.read_and_parse()
                 };
 
                 let meminfo_read_status = {
                     let mut reader = proc_meminfo_reader.borrow_mut();
-                    reader.read_and_parse(&proc_meminfo_filter_map)
+                    reader.read_and_parse()
                 };
 
                 let loadavg_read_status = {
                     let mut reader = proc_loadavg_reader.borrow_mut();
-                    reader.read_and_parse(&proc_loadavg_filter_map)
+                    reader.read_and_parse()
                 };
 
                 let vmstat_read_status = {
                     let mut reader = proc_vmstat_reader.borrow_mut();
-                    reader.read_and_parse(&proc_vmstat_filter_map)
+                    reader.read_and_parse()
                 };
 
                 let pressure_cpu_read_status = {
                     let mut reader = proc_pressure_cpu_reader.borrow_mut();
-                    reader.read_and_parse(&proc_pressure_cpu_filter_map)
+                    reader.read_and_parse()
                 };
 
                 let pressure_memory_read_status = {
                     let mut reader = proc_pressure_memory_reader.borrow_mut();
-                    reader.read_and_parse(&proc_pressure_memory_filter_map)
+                    reader.read_and_parse()
                 };
 
                 let proc_net_dev_read_status = {
                     let mut reader = proc_net_dev_reader.borrow_mut();
-                    reader.read_and_parse(&proc_net_dev_filter_map)
+                    reader.read_and_parse()
                 };
 
                 if has_previous_sample {

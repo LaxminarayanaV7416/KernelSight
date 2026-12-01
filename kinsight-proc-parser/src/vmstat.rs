@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -448,12 +447,12 @@ impl ProcFSVmStatReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcVmStatFields, HashMap<usize, bool>> for ProcFSVmStatReader {
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<ProcVmStatFields> for ProcFSVmStatReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -466,14 +465,11 @@ impl KinsightDataParserTrait<ProcVmStatFields, HashMap<usize, bool>> for ProcFSV
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
-        if field_filter.is_empty() {
-            return;
-        }
+    fn parse_buffer(&mut self) {
         let mut field = 1usize;
         let mut line_started = false;
         let mut key_finished = false;
-        let mut selected = field_filter.get(&field).copied().unwrap_or(false);
+        let mut selected = true;
         let mut value_started = false;
         let mut value_finished = false;
         let mut value = 0u64;
@@ -499,7 +495,7 @@ impl KinsightDataParserTrait<ProcVmStatFields, HashMap<usize, bool>> for ProcFSV
 
                 line_started = false;
                 key_finished = false;
-                selected = field_filter.get(&field).copied().unwrap_or(false);
+                selected = true;
 
                 value_started = false;
                 value_finished = false;

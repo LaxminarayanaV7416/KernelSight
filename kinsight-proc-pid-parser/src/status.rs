@@ -1,6 +1,4 @@
-use kinsight_common::utils::line_tracker;
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::{swap, take};
 use std::path::PathBuf;
 
@@ -326,7 +324,6 @@ pub struct ProcFSPIDStatusReader {
     reader: KinsightReader<4096>,
     values: Box<ProcPIDStatusFields>,
     previous_values: Box<ProcPIDStatusFields>,
-    lines_map: Option<HashMap<usize, usize>>,
 }
 
 impl ProcFSPIDStatusReader {
@@ -335,7 +332,6 @@ impl ProcFSPIDStatusReader {
             reader: KinsightReader::new(path)?,
             values: Box::new(ProcPIDStatusFields::default()),
             previous_values: Box::new(ProcPIDStatusFields::default()),
-            lines_map: None,
         })
     }
 
@@ -447,16 +443,82 @@ impl ProcFSPIDStatusReader {
             _ => {}
         }
     }
+
+    #[inline]
+    fn field_from_key(key: &[u8]) -> usize {
+        match key {
+            b"Name" => 1,
+            b"Umask" => 2,
+            b"State" => 3,
+            b"Tgid" => 4,
+            b"Ngid" => 5,
+            b"Pid" => 6,
+            b"PPid" => 7,
+            b"TracerPid" => 8,
+            b"Uid" => 9,
+            b"Gid" => 10,
+            b"FDSize" => 11,
+            b"Groups" => 12,
+            b"NStgid" => 13,
+            b"NSpid" => 14,
+            b"NSpgid" => 15,
+            b"NSsid" => 16,
+            b"Kthread" => 17,
+            b"VmPeak" => 18,
+            b"VmSize" => 19,
+            b"VmLck" => 20,
+            b"VmPin" => 21,
+            b"VmHWM" => 22,
+            b"VmRSS" => 23,
+            b"RssAnon" => 24,
+            b"RssFile" => 25,
+            b"RssShmem" => 26,
+            b"VmData" => 27,
+            b"VmStk" => 28,
+            b"VmExe" => 29,
+            b"VmLib" => 30,
+            b"VmPTE" => 31,
+            b"VmSwap" => 32,
+            b"HugetlbPages" => 33,
+            b"CoreDumping" => 34,
+            b"THP_enabled" => 35,
+            b"untag_mask" => 36,
+            b"Threads" => 37,
+            b"SigQ" => 38,
+            b"SigPnd" => 39,
+            b"ShdPnd" => 40,
+            b"SigBlk" => 41,
+            b"SigIgn" => 42,
+            b"SigCgt" => 43,
+            b"CapInh" => 44,
+            b"CapPrm" => 45,
+            b"CapEff" => 46,
+            b"CapBnd" => 47,
+            b"CapAmb" => 48,
+            b"NoNewPrivs" => 49,
+            b"Seccomp" => 50,
+            b"Seccomp_filters" => 51,
+            b"Speculation_Store_Bypass" => 52,
+            b"SpeculationIndirectBranch" => 53,
+            b"Cpus_allowed" => 54,
+            b"Cpus_allowed_list" => 55,
+            b"Mems_allowed" => 56,
+            b"Mems_allowed_list" => 57,
+            b"voluntary_ctxt_switches" => 58,
+            b"nonvoluntary_ctxt_switches" => 59,
+            b"x86_Thread_features" => 60,
+            b"x86_Thread_features_locked" => 61,
+            _ => 0,
+        }
+    }
 }
 
-impl KinsightDataParserTrait<ProcPIDStatusFields, HashMap<&str, (usize, bool)>>
-    for ProcFSPIDStatusReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<&str, (usize, bool)>) -> bool {
+impl KinsightDataParserTrait<ProcPIDStatusFields> for ProcFSPIDStatusReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -469,32 +531,32 @@ impl KinsightDataParserTrait<ProcPIDStatusFields, HashMap<&str, (usize, bool)>>
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<&str, (usize, bool)>) {
-        if self.lines_map.is_none() {
-            self.lines_map = Some(line_tracker(
-                &self.reader.buffer[..self.reader.buffer_len],
-                field_filter,
-                b':',
-            ));
+    fn parse_buffer(&mut self) {
+        let buffer_len = self.reader.buffer_len;
+
+        if buffer_len == 0 {
+            return;
         }
-        let mut line_number = 1usize;
-        let mut field = self
-            .lines_map
-            .as_ref()
-            .and_then(|lines| lines.get(&line_number))
-            .copied()
-            .unwrap_or(0);
+
+        // Prevent optional or missing kernel fields from retaining values from an
+        // older sample after values and previous_values are swapped.
+        *self.values = ProcPIDStatusFields::default();
+
+        let mut line_start = 0usize;
+        let mut field = 0usize;
         let mut seen_colon = false;
-        let mut is_string = Self::is_string_field(field);
+        let mut is_string = false;
         let mut string_start: Option<usize> = None;
+
         let mut number_started = false;
         let mut number_finished = false;
         let mut number = 0u64;
         let mut digit_count = 0usize;
         let mut number_valid = true;
-        for index in 0..self.reader.buffer_len {
-            // Copy the byte so no buffer borrow survives calls taking &mut self.
+
+        for index in 0..buffer_len {
             let byte = self.reader.buffer[index];
+
             if matches!(byte, b'\n' | b'\0') {
                 if field > 0 {
                     if is_string {
@@ -505,60 +567,68 @@ impl KinsightDataParserTrait<ProcPIDStatusFields, HashMap<&str, (usize, bool)>>
                         } else {
                             0
                         };
+
                         self.set_numeric_field(field, value);
                     }
                 }
-                line_number += 1;
-                field = self
-                    .lines_map
-                    .as_ref()
-                    .and_then(|lines| lines.get(&line_number))
-                    .copied()
-                    .unwrap_or(0);
 
+                line_start = index + 1;
+                field = 0;
                 seen_colon = false;
-                is_string = Self::is_string_field(field);
+                is_string = false;
                 string_start = None;
+
                 number_started = false;
                 number_finished = false;
                 number = 0;
                 digit_count = 0;
                 number_valid = true;
+
                 continue;
             }
-            // line_tracker maps unselected and unknown lines to field zero.
+
+            if !seen_colon {
+                if byte == b':' {
+                    field = Self::field_from_key(&self.reader.buffer[line_start..index]);
+                    is_string = Self::is_string_field(field);
+                    seen_colon = true;
+                }
+
+                continue;
+            }
+
             if field == 0 {
                 continue;
             }
-            if !seen_colon {
-                if byte == b':' {
-                    seen_colon = true;
-                }
-                continue;
-            }
+
             if is_string {
                 if string_start.is_none() {
-                    // Skip the whitespace separating ':' from the value.
                     if byte.is_ascii_whitespace() {
                         continue;
                     }
+
                     string_start = Some(index);
                 }
+
                 continue;
             }
+
             if number_finished {
                 continue;
             }
+
             match byte {
                 b'0'..=b'9' => {
                     number_started = true;
                     digit_count += 1;
-                    // Preserve parse_u64_swar's maximum token length.
+
                     if digit_count > 20 {
                         number_valid = false;
                         continue;
                     }
+
                     let digit = u64::from(byte - b'0');
+
                     number = match number
                         .checked_mul(10)
                         .and_then(|value| value.checked_add(digit))
@@ -570,25 +640,27 @@ impl KinsightDataParserTrait<ProcPIDStatusFields, HashMap<&str, (usize, bool)>>
                         }
                     };
                 }
+
                 byte if byte.is_ascii_whitespace() => {
                     if number_started {
-                        // Ignore units such as "kB" and additional values such
-                        // as the effective/saved UID columns.
+                        // Ignore units such as kB and secondary values such as the
+                        // effective/saved UID and GID columns.
                         number_finished = true;
                     }
                 }
+
                 _ if number_started => {
                     number_finished = true;
                 }
-                _ => {
-                    // Ignore characters before the first decimal value.
-                }
+
+                _ => {}
             }
         }
-        // Handle the final line if it has no trailing newline or NUL.
+
+        // Handle input without a final newline or NUL.
         if field > 0 {
             if is_string {
-                self.finish_string_field(field, string_start, self.reader.buffer_len);
+                self.finish_string_field(field, string_start, buffer_len);
             } else if number_started {
                 let value = if number_valid && digit_count > 0 {
                     number

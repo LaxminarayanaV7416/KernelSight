@@ -93,9 +93,6 @@ impl PidsProcFS {
         &self,
         message_pool: &MessagePool<CpuPIDMetrics>,
         transmitter: &Sender<Arc<RwLock<CpuPIDMetrics>>>,
-        stat_config: &StdHashMap<usize, bool>,
-        status_config: &StdHashMap<&'static str, (usize, bool)>,
-        schedstat_config: &StdHashMap<usize, bool>,
     ) {
         let mut pids_to_remove = Vec::new();
         {
@@ -107,13 +104,7 @@ impl PidsProcFS {
                     continue;
                 };
                 let populated = match slot.write() {
-                    Ok(mut message) => self.gather_pid_metrics(
-                        pid_reader,
-                        &mut message,
-                        stat_config,
-                        status_config,
-                        schedstat_config,
-                    ),
+                    Ok(mut message) => self.gather_pid_metrics(pid_reader, &mut message),
                     Err(_) => false,
                 };
                 if !populated {
@@ -130,19 +121,12 @@ impl PidsProcFS {
         }
     }
 
-    pub fn gather_pid_metrics(
-        &self,
-        pid_reader: &PidReaders,
-        message: &mut CpuPIDMetrics,
-        stat_config: &StdHashMap<usize, bool>,
-        status_config: &StdHashMap<&'static str, (usize, bool)>,
-        schedstat_config: &StdHashMap<usize, bool>,
-    ) -> bool {
+    pub fn gather_pid_metrics(&self, pid_reader: &PidReaders, message: &mut CpuPIDMetrics) -> bool {
         let stat_read_status = {
             let Ok(mut reader) = pid_reader.stat.lock() else {
                 return false;
             };
-            reader.read_and_parse(stat_config)
+            reader.read_and_parse()
         };
         if !stat_read_status {
             return false;
@@ -151,7 +135,7 @@ impl PidsProcFS {
             let Ok(mut reader) = pid_reader.status.lock() else {
                 return false;
             };
-            reader.read_and_parse(status_config)
+            reader.read_and_parse()
         };
         if !status_read_status {
             return false;
@@ -160,7 +144,7 @@ impl PidsProcFS {
             let Ok(mut reader) = pid_reader.schedstat.lock() else {
                 return false;
             };
-            reader.read_and_parse(schedstat_config)
+            reader.read_and_parse()
         };
         if !schedstat_read_status {
             return false;

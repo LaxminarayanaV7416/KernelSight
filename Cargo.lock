@@ -136,7 +136,6 @@ dependencies = [
 name = "kinsight-parser"
 version = "0.1.0"
 dependencies = [
- "kinsight-cgroups-v2",
  "kinsight-common",
  "kinsight-proc-parser",
  "kinsight-proc-pid-parser",
@@ -162,7 +161,6 @@ dependencies = [
 name = "kinsight-writer"
 version = "0.1.0"
 dependencies = [
- "kinsight-cgroups-v2",
  "kinsight-common",
  "kinsight-proc-parser",
  "kinsight-proc-pid-parser",

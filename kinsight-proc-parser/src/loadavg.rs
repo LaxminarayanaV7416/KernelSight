@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -71,14 +70,14 @@ impl ProcFSLoadAvgReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcLoadAvgFields, HashMap<usize, bool>> for ProcFSLoadAvgReader {
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<ProcLoadAvgFields> for ProcFSLoadAvgReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             // here we swap the memory to capture the previous value and get new one
             swap(&mut self.values, &mut self.previous_values);
             // now parse the latest and get new value
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -91,47 +90,38 @@ impl KinsightDataParserTrait<ProcLoadAvgFields, HashMap<usize, bool>> for ProcFS
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
+    fn parse_buffer(&mut self) {
         let mut field = 1usize;
-        let mut selected = field_filter.get(&field).copied().unwrap_or(false);
         let mut token_started = false;
         let mut valid = true;
-
         // State for fields 1-3.
         let mut integer_part = 0u64;
         let mut fractional_part = 0u64;
         let mut fractional_divisor = 1.0f64;
         let mut seen_dot = false;
-
         // State for fields 4-6.
         let mut integer_value = 0u64;
         let mut integer_digit_count = 0usize;
 
         for index in 0..self.reader.buffer_len {
             let byte = self.reader.buffer[index];
-
             let is_delimiter = matches!(byte, b' ' | b'/' | b'\n' | b'\0');
-
             if is_delimiter {
                 if token_started {
-                    if selected {
-                        if field <= 3 {
-                            let value = if valid {
-                                integer_part as f64 + fractional_part as f64 / fractional_divisor
-                            } else {
-                                0.0
-                            };
-
-                            self.set_float_field(field, value);
+                    if field <= 3 {
+                        let value = if valid {
+                            integer_part as f64 + fractional_part as f64 / fractional_divisor
                         } else {
-                            let value = if valid && integer_digit_count > 0 {
-                                integer_value
-                            } else {
-                                0
-                            };
-
-                            self.set_integer_field(field, value);
-                        }
+                            0.0
+                        };
+                        self.set_float_field(field, value);
+                    } else {
+                        let value = if valid && integer_digit_count > 0 {
+                            integer_value
+                        } else {
+                            0
+                        };
+                        self.set_integer_field(field, value);
                     }
 
                     field += 1;
@@ -141,7 +131,6 @@ impl KinsightDataParserTrait<ProcLoadAvgFields, HashMap<usize, bool>> for ProcFS
                         break;
                     }
 
-                    selected = field_filter.get(&field).copied().unwrap_or(false);
                     token_started = false;
                     valid = true;
                     integer_part = 0;
@@ -158,7 +147,7 @@ impl KinsightDataParserTrait<ProcLoadAvgFields, HashMap<usize, bool>> for ProcFS
             token_started = true;
 
             // An unselected field only needs delimiter detection.
-            if !selected || !valid {
+            if !valid {
                 continue;
             }
 
@@ -229,7 +218,7 @@ impl KinsightDataParserTrait<ProcLoadAvgFields, HashMap<usize, bool>> for ProcFS
         }
 
         // Handle input without a trailing newline or NUL byte.
-        if token_started && field <= 6 && selected {
+        if token_started && field <= 6 {
             if field <= 3 {
                 let value = if valid {
                     integer_part as f64 + fractional_part as f64 / fractional_divisor

@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::{swap, take};
 use std::path::PathBuf;
 
@@ -259,12 +258,12 @@ impl ProcFSStatReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcStatFields, HashMap<usize, bool>> for ProcFSStatReader {
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<ProcStatFields> for ProcFSStatReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -277,11 +276,7 @@ impl KinsightDataParserTrait<ProcStatFields, HashMap<usize, bool>> for ProcFSSta
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
-        if field_filter.is_empty() {
-            return;
-        }
-
+    fn parse_buffer(&mut self) {
         // Reuse the allocation between samples.
         self.values.cpu_cores.clear();
 
@@ -315,7 +310,7 @@ impl KinsightDataParserTrait<ProcStatFields, HashMap<usize, bool>> for ProcFSSta
                     if key_length > 0 {
                         field = Self::classify_key(key_hash, key_length, is_cpu_key);
 
-                        selected = field > 0 && field_filter.get(&field).copied().unwrap_or(false);
+                        selected = field > 0;
 
                         is_cpu_line = matches!(field, 1 | 2);
                         parsing_key = false;

@@ -1,7 +1,6 @@
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
 use kinsight_common::config::Config;
-use kinsight_common::utils::initiate_mpsc_channel;
 use kinsight_common::utils::signal_handler;
 use kinsight_common::{CPU_CORES, CPU_HZ};
 use kinsight_parser::procfs_metrics_collector;
@@ -36,7 +35,10 @@ fn main() -> Result<()> {
         *CPU_CORES, *CPU_HZ
     );
     // println!("{:?}", *config);
-    let threads = procfs_metrics_collector(&CONFIG.heart_beat, signaller, &CONFIG);
+    let threads = procfs_metrics_collector(
+        //&CONFIG.heart_beat,
+        signaller,
+    );
     threads?.join().unwrap();
     Ok(())
 }

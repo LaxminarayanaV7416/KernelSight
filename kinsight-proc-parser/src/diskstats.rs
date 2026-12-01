@@ -1,6 +1,5 @@
 use kinsight_common::utils::parse_u64_swar;
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -133,17 +132,17 @@ impl DiskStatsReader {
     }
 }
 
-impl KinsightDataParserTrait<DiskStatsFields, HashMap<usize, bool>> for DiskStatsReader {
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<DiskStatsFields> for DiskStatsReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
+    fn parse_buffer(&mut self) {
         let mut field = 0usize;
         let mut start: Option<usize> = None;
 
@@ -153,9 +152,7 @@ impl KinsightDataParserTrait<DiskStatsFields, HashMap<usize, bool>> for DiskStat
             if byte == b' ' || byte == b'\n' || byte == b'\0' {
                 if let Some(s) = start.take() {
                     field += 1;
-                    if field_filter.get(&field).copied().unwrap_or(false) {
-                        self.set_field(field, s, i);
-                    }
+                    self.set_field(field, s, i);
                 }
             } else if start.is_none() {
                 start = Some(i);
@@ -164,9 +161,7 @@ impl KinsightDataParserTrait<DiskStatsFields, HashMap<usize, bool>> for DiskStat
 
         if let Some(s) = start {
             field += 1;
-            if field_filter.get(&field).copied().unwrap_or(false) {
-                self.set_field(field, s, self.reader.buffer_len);
-            }
+            self.set_field(field, s, self.reader.buffer_len);
         }
     }
 

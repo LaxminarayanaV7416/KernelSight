@@ -52,12 +52,7 @@ impl ProcFSNetDevReader {
     }
 
     #[inline]
-    fn set_field(
-        values: &mut ProcNetInterfaceFields,
-        raw_field: usize,
-        value: u64,
-        field_filter: &HashMap<usize, bool>,
-    ) {
+    fn set_field(values: &mut ProcNetInterfaceFields, raw_field: usize, value: u64) {
         let selected_field = match raw_field {
             1 => 1,  // receive bytes
             2 => 2,  // receive packets
@@ -69,10 +64,6 @@ impl ProcFSNetDevReader {
             12 => 8, // transmit dropped
             _ => return,
         };
-
-        if !field_filter.get(&selected_field).copied().unwrap_or(false) {
-            return;
-        }
 
         match selected_field {
             1 => values.total_download_bytes = value,
@@ -88,12 +79,12 @@ impl ProcFSNetDevReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcNetDevFields, HashMap<usize, bool>> for ProcFSNetDevReader {
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<ProcNetDevFields> for ProcFSNetDevReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -106,11 +97,7 @@ impl KinsightDataParserTrait<ProcNetDevFields, HashMap<usize, bool>> for ProcFSN
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
-        if field_filter.is_empty() {
-            return;
-        }
-
+    fn parse_buffer(&mut self) {
         let buffer_len = self.reader.buffer_len;
 
         if buffer_len == 0 {
@@ -201,11 +188,11 @@ impl KinsightDataParserTrait<ProcNetDevFields, HashMap<usize, bool>> for ProcFSN
                     raw_field += 1;
 
                     if valid && digit_count > 0 {
-                        Self::set_field(&mut interface_values, raw_field, value, field_filter);
+                        Self::set_field(&mut interface_values, raw_field, value);
                     } else {
                         // Preserve the old parser convention of converting a
                         // malformed selected value to zero.
-                        Self::set_field(&mut interface_values, raw_field, 0, field_filter);
+                        Self::set_field(&mut interface_values, raw_field, 0);
                     }
 
                     token_started = false;
@@ -297,7 +284,6 @@ impl KinsightDataParserTrait<ProcNetDevFields, HashMap<usize, bool>> for ProcFSN
                     &mut interface_values,
                     raw_field,
                     if valid && digit_count > 0 { value } else { 0 },
-                    field_filter,
                 );
             }
 

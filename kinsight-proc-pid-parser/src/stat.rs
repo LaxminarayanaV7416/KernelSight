@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::{swap, take};
 use std::path::PathBuf;
 
@@ -185,12 +184,12 @@ impl ProcFSPIDStatReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcPIDStatFields, HashMap<usize, bool>> for ProcFSPIDStatReader {
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<ProcPIDStatFields> for ProcFSPIDStatReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -203,23 +202,29 @@ impl KinsightDataParserTrait<ProcPIDStatFields, HashMap<usize, bool>> for ProcFS
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
+    fn parse_buffer(&mut self) {
         let buffer_len = self.reader.buffer_len;
 
-        if buffer_len == 0 || field_filter.is_empty() {
+        if buffer_len == 0 {
             return;
         }
 
-        // Keep borrows of self.reader.buffer inside this scope. Only copy the
-        // resulting indexes and process name out of it.
-        let (comm_open, comm_close, comm) = {
+        // Reset fields so truncated or malformed input cannot retain values from
+        // an older sample. Preserve the comm String allocation for reuse.
+        let mut comm_storage = take(&mut self.values.comm);
+        comm_storage.clear();
+        *self.values = ProcPIDStatFields::default();
+        self.values.comm = comm_storage;
+
+        // Locate comm using the first '(' and final ')'. The comm field may itself
+        // contain spaces and parentheses.
+        let (comm_open, comm_close) = {
             let buffer = &self.reader.buffer[..buffer_len];
 
             let Some(comm_open) = buffer.iter().position(|byte| *byte == b'(') else {
                 return;
             };
 
-            // Use the last ')' because comm itself may contain parentheses.
             let Some(comm_close) = buffer.iter().rposition(|byte| *byte == b')') else {
                 return;
             };
@@ -228,92 +233,70 @@ impl KinsightDataParserTrait<ProcPIDStatFields, HashMap<usize, bool>> for ProcFS
                 return;
             }
 
-            let comm = if field_filter.get(&2).copied().unwrap_or(false) {
-                std::str::from_utf8(&buffer[comm_open + 1..comm_close])
-                    .ok()
-                    .map(str::to_owned)
-            } else {
-                None
-            };
-
-            (comm_open, comm_close, comm)
+            (comm_open, comm_close)
         };
 
-        // ---------------------------------------------------------------------
-        // Field 1: PID
-        // ---------------------------------------------------------------------
+        // Field 1: pid.
+        let mut magnitude = 0u64;
+        let mut digit_count = 0usize;
+        let mut negative = false;
+        let mut valid = true;
+        let mut started = false;
 
-        if field_filter.get(&1).copied().unwrap_or(false) {
-            let mut magnitude = 0u64;
-            let mut digit_count = 0usize;
-            let mut negative = false;
-            let mut valid = true;
-            let mut started = false;
+        for index in 0..comm_open {
+            let byte = self.reader.buffer[index];
 
-            for index in 0..comm_open {
-                // Copy the byte so no borrow into self survives this statement.
-                let byte = self.reader.buffer[index];
+            match byte {
+                b' ' | b'\t' if !started => {}
 
-                match byte {
-                    b' ' | b'\t' if !started => {}
+                b'-' if !started => {
+                    started = true;
+                    negative = true;
+                }
 
-                    b'-' if !started => {
-                        started = true;
-                        negative = true;
+                b'+' if !started => {
+                    started = true;
+                }
+
+                b'0'..=b'9' => {
+                    started = true;
+                    digit_count += 1;
+
+                    if digit_count > 20 {
+                        valid = false;
+                        continue;
                     }
 
-                    b'+' if !started => {
-                        started = true;
-                    }
+                    let digit = u64::from(byte - b'0');
 
-                    b'0'..=b'9' => {
-                        started = true;
-                        digit_count += 1;
-
-                        if digit_count > 20 {
+                    magnitude = match magnitude
+                        .checked_mul(10)
+                        .and_then(|value| value.checked_add(digit))
+                    {
+                        Some(value) => value,
+                        None => {
                             valid = false;
                             continue;
                         }
+                    };
+                }
 
-                        let digit = u64::from(byte - b'0');
+                b' ' | b'\t' if started => break,
 
-                        magnitude = match magnitude
-                            .checked_mul(10)
-                            .and_then(|value| value.checked_add(digit))
-                        {
-                            Some(value) => value,
-                            None => {
-                                valid = false;
-                                continue;
-                            }
-                        };
-                    }
-
-                    b' ' | b'\t' if started => break,
-
-                    _ => {
-                        valid = false;
-                    }
+                _ => {
+                    valid = false;
                 }
             }
-
-            self.finish_numeric_field(1, magnitude, negative, valid, digit_count);
         }
 
-        // ---------------------------------------------------------------------
-        // Field 2: comm
-        // ---------------------------------------------------------------------
+        self.finish_numeric_field(1, magnitude, negative, valid, digit_count);
 
-        if let Some(comm) = comm {
-            // Reuse the String's existing allocation where possible.
-            self.values.comm.clear();
-            self.values.comm.push_str(&comm);
+        // Field 2: comm.
+        if let Ok(comm) = std::str::from_utf8(&self.reader.buffer[comm_open + 1..comm_close]) {
+            self.values.comm.push_str(comm);
         }
 
-        // ---------------------------------------------------------------------
-        // Field 3: state
-        // ---------------------------------------------------------------------
-
+        // Field 3: state.
         let mut index = comm_close + 1;
 
         while index < buffer_len && matches!(self.reader.buffer[index], b' ' | b'\t') {
@@ -324,36 +307,31 @@ impl KinsightDataParserTrait<ProcPIDStatFields, HashMap<usize, bool>> for ProcFS
             return;
         }
 
-        if field_filter.get(&3).copied().unwrap_or(false) {
-            self.values.state = char::from(self.reader.buffer[index]);
-        }
-
+        self.values.state = char::from(self.reader.buffer[index]);
         index += 1;
 
-        // --------------------------------------------------------------------
-        // Fields 4-52: numeric values
-        // ---------------------------------------------------------------------
+        // Fields 4-52: numeric values.
         let mut field = 4usize;
-        let mut selected = field_filter.get(&field).copied().unwrap_or(false);
-
         let mut token_started = false;
         let mut negative = false;
         let mut sign_seen = false;
         let mut magnitude = 0u64;
         let mut digit_count = 0usize;
         let mut valid = true;
+
         while index < buffer_len {
             let byte = self.reader.buffer[index];
+
             if matches!(byte, b' ' | b'\t' | b'\n' | b'\0') {
                 if token_started {
-                    if selected {
-                        self.finish_numeric_field(field, magnitude, negative, valid, digit_count);
-                    }
+                    self.finish_numeric_field(field, magnitude, negative, valid, digit_count);
+
                     field += 1;
+
                     if field > 52 {
                         break;
                     }
-                    selected = field_filter.get(&field).copied().unwrap_or(false);
+
                     token_started = false;
                     negative = false;
                     sign_seen = false;
@@ -361,32 +339,40 @@ impl KinsightDataParserTrait<ProcPIDStatFields, HashMap<usize, bool>> for ProcFS
                     digit_count = 0;
                     valid = true;
                 }
+
                 index += 1;
                 continue;
             }
+
             token_started = true;
-            // Disabled fields only require delimiter detection.
-            if !selected || !valid {
+
+            if !valid {
                 index += 1;
                 continue;
             }
+
             match byte {
                 b'-' if digit_count == 0 && !sign_seen => {
                     negative = true;
                     sign_seen = true;
                 }
+
                 b'+' if digit_count == 0 && !sign_seen => {
                     sign_seen = true;
                 }
+
                 b'0'..=b'9' => {
                     digit_count += 1;
-                    // Preserve the numeric helpers' 20-digit magnitude limit.
+
+                    // Match the existing numeric helpers' 20-digit limit.
                     if digit_count > 20 {
                         valid = false;
                         index += 1;
                         continue;
                     }
+
                     let digit = u64::from(byte - b'0');
+
                     magnitude = match magnitude
                         .checked_mul(10)
                         .and_then(|value| value.checked_add(digit))
@@ -399,14 +385,17 @@ impl KinsightDataParserTrait<ProcPIDStatFields, HashMap<usize, bool>> for ProcFS
                         }
                     };
                 }
+
                 _ => {
                     valid = false;
                 }
             }
+
             index += 1;
         }
-        // Handle field 52 when the file lacks a trailing newline or NUL.
-        if token_started && field <= 52 && selected {
+
+        // Handle the final field if the input has no newline or NUL terminator.
+        if token_started && field <= 52 {
             self.finish_numeric_field(field, magnitude, negative, valid, digit_count);
         }
     }

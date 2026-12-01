@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -67,14 +66,12 @@ impl ProcProcessGeneralReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcProcessGeneralFields, HashMap<usize, bool>>
-    for ProcProcessGeneralReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<ProcProcessGeneralFields> for ProcProcessGeneralReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -87,7 +84,7 @@ impl KinsightDataParserTrait<ProcProcessGeneralFields, HashMap<usize, bool>>
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
+    fn parse_buffer(&mut self) {
         const SOME: u64 = 0x73_6f_6d_65;
         const FULL: u64 = 0x66_75_6c_6c;
         // self.values = Box::new(ProcProcessGeneralFields::default());
@@ -116,7 +113,7 @@ impl KinsightDataParserTrait<ProcProcessGeneralFields, HashMap<usize, bool>>
                         .map(|base| Self::field_from_key(base, token_code))
                         .unwrap_or(0);
 
-                    selected = field > 0 && field_filter.get(&field).copied().unwrap_or(false);
+                    selected = field > 0;
 
                     parsing_value = true;
                     valid = true;

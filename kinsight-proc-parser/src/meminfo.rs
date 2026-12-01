@@ -1,6 +1,4 @@
-use kinsight_common::utils::line_tracker;
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -365,7 +363,6 @@ pub struct ProcFSMemInfoReader {
     reader: KinsightReader<4096>,
     values: Box<ProcMemInfoFields>,
     previous_values: Box<ProcMemInfoFields>,
-    lines_map: Option<HashMap<usize, usize>>,
 }
 
 impl ProcFSMemInfoReader {
@@ -374,8 +371,73 @@ impl ProcFSMemInfoReader {
             reader: KinsightReader::new(path)?,
             values: Box::new(ProcMemInfoFields::default()),
             previous_values: Box::new(ProcMemInfoFields::default()),
-            lines_map: None,
         })
+    }
+
+    fn field_from_key(key: &[u8]) -> usize {
+        match key {
+            b"MemTotal" => 1,
+            b"MemFree" => 2,
+            b"MemAvailable" => 3,
+            b"Buffers" => 4,
+            b"Cached" => 5,
+            b"SwapCached" => 6,
+            b"Active" => 7,
+            b"Inactive" => 8,
+            b"Active(anon)" => 9,
+            b"Inactive(anon)" => 10,
+            b"Active(file)" => 11,
+            b"Inactive(file)" => 12,
+            b"Unevictable" => 13,
+            b"Mlocked" => 14,
+            b"SwapTotal" => 15,
+            b"SwapFree" => 16,
+            b"Zswap" => 17,
+            b"Zswapped" => 18,
+            b"Dirty" => 19,
+            b"Writeback" => 20,
+            b"AnonPages" => 21,
+            b"Mapped" => 22,
+            b"Shmem" => 23,
+            b"KReclaimable" => 24,
+            b"Slab" => 25,
+            b"SReclaimable" => 26,
+            b"SUnreclaim" => 27,
+            b"KernelStack" => 28,
+            b"PageTables" => 29,
+            b"SecPageTables" => 30,
+            b"NFS_Unstable" => 31,
+            b"Bounce" => 32,
+            b"WritebackTmp" => 33,
+            b"CommitLimit" => 34,
+            b"Committed_AS" => 35,
+            b"VmallocTotal" => 36,
+            b"VmallocUsed" => 37,
+            b"VmallocChunk" => 38,
+            b"Percpu" => 39,
+            b"HardwareCorrupted" => 40,
+            b"AnonHugePages" => 41,
+            b"ShmemHugePages" => 42,
+            b"ShmemPmdMapped" => 43,
+            b"FileHugePages" => 44,
+            b"FilePmdMapped" => 45,
+            b"CmaTotal" => 46,
+            b"CmaFree" => 47,
+            b"Unaccepted" => 48,
+            b"Balloon" => 49,
+            b"GpuActive" => 50,
+            b"GpuReclaim" => 51,
+            b"HugePages_Total" => 52,
+            b"HugePages_Free" => 53,
+            b"HugePages_Rsvd" => 54,
+            b"HugePages_Surp" => 55,
+            b"Hugepagesize" => 56,
+            b"Hugetlb" => 57,
+            b"DirectMap4k" => 58,
+            b"DirectMap2M" => 59,
+            b"DirectMap1G" => 60,
+            _ => 0,
+        }
     }
 
     fn set_field(&mut self, field: usize, value: u64) {
@@ -460,14 +522,12 @@ impl ProcFSMemInfoReader {
     }
 }
 
-impl KinsightDataParserTrait<ProcMemInfoFields, HashMap<&str, (usize, bool)>>
-    for ProcFSMemInfoReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<&str, (usize, bool)>) -> bool {
+impl KinsightDataParserTrait<ProcMemInfoFields> for ProcFSMemInfoReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -480,18 +540,10 @@ impl KinsightDataParserTrait<ProcMemInfoFields, HashMap<&str, (usize, bool)>>
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<&str, (usize, bool)>) {
-        // Build the line-to-field mapping once. Subsequent reads reuse it.
-        if self.lines_map.is_none() {
-            self.lines_map = Some(line_tracker(
-                &self.reader.buffer[..self.reader.buffer_len],
-                field_filter,
-                b':',
-            ));
-        }
+    fn parse_buffer(&mut self) {
+        *self.values = ProcMemInfoFields::default();
 
-        let mut parser_line_number = 0usize;
-        let mut line_started = false;
+        let mut key_start = 0usize;
         let mut field_number = 0usize;
         let mut seen_colon = false;
         let mut digit_count = 0usize;
@@ -502,11 +554,11 @@ impl KinsightDataParserTrait<ProcMemInfoFields, HashMap<&str, (usize, bool)>>
             let byte = self.reader.buffer[i];
 
             if byte == b'\n' || byte == b'\0' {
-                if line_started && field_number > 0 && digit_count > 0 {
+                if field_number > 0 && digit_count > 0 {
                     self.set_field(field_number, value.unwrap_or_default());
                 }
 
-                line_started = false;
+                key_start = i + 1;
                 field_number = 0;
                 seen_colon = false;
                 digit_count = 0;
@@ -515,27 +567,15 @@ impl KinsightDataParserTrait<ProcMemInfoFields, HashMap<&str, (usize, bool)>>
                 continue;
             }
 
-            if !line_started {
-                line_started = true;
-                parser_line_number += 1;
-
-                field_number = self
-                    .lines_map
-                    .as_ref()
-                    .and_then(|lines_map| lines_map.get(&parser_line_number))
-                    .copied()
-                    .unwrap_or(0);
-            }
-
-            // Do not spend time parsing values for fields that are not selected.
-            if field_number == 0 || digits_finished {
+            if !seen_colon {
+                if byte == b':' {
+                    field_number = Self::field_from_key(&self.reader.buffer[key_start..i]);
+                    seen_colon = true;
+                }
                 continue;
             }
 
-            if !seen_colon {
-                if byte == b':' {
-                    seen_colon = true;
-                }
+            if field_number == 0 || digits_finished {
                 continue;
             }
 
@@ -543,29 +583,23 @@ impl KinsightDataParserTrait<ProcMemInfoFields, HashMap<&str, (usize, bool)>>
                 b'0'..=b'9' => {
                     digit_count += 1;
 
-                    // Preserve parse_u64_swar's previous limit of 20 digits.
                     if digit_count > 20 {
                         value = None;
                     } else {
                         let digit = u64::from(byte - b'0');
-
                         value = value
                             .and_then(|current| current.checked_mul(10))
                             .and_then(|current| current.checked_add(digit));
                     }
                 }
                 _ if digit_count > 0 => {
-                    // Stop at the first non-digit after the number.
                     digits_finished = true;
                 }
-                _ => {
-                    // Skip whitespace or other characters before the value.
-                }
+                _ => {}
             }
         }
 
-        // The final line may not have a trailing newline.
-        if line_started && field_number > 0 && digit_count > 0 {
+        if field_number > 0 && digit_count > 0 {
             self.set_field(field_number, value.unwrap_or_default());
         }
     }

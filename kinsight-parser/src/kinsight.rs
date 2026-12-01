@@ -25,9 +25,6 @@ fn pids_orchestrator(
     transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
 ) -> Result<Vec<JoinHandle<()>>> {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
-    let stat_filter = Box::new(config.procfs.pid.stat.get_hashmap());
-    let status_filter = Box::new(config.procfs.pid.status.get_field_string_to_struct_ids());
-    let schedstat_filter = Box::new(config.procfs.pid.schedstat.get_hashmap());
     let global_heart_beat = config.heart_beat;
     let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(10);
     let thread_builder = thread::Builder::new().name("ProcFSPidsSensorThread".to_string());
@@ -63,13 +60,7 @@ fn pids_orchestrator(
     let thread_writer = thread_builder
         .spawn(move || {
             while !signaller.load(Ordering::Relaxed) {
-                pids.broadcast_metrics(
-                    &message_pool,
-                    &transmitter,
-                    &stat_filter,
-                    &status_filter,
-                    &schedstat_filter,
-                );
+                pids.broadcast_metrics(&message_pool, &transmitter);
                 thread::sleep(Duration::from_millis(global_heart_beat));
             }
         })
@@ -90,7 +81,7 @@ pub fn kinsight_initializer(
     // load the root scrapper, it doesnt need any of the events
     // these root scrapper have /proc/stat, /proc/meminfo, ....
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
-    let root_thread = procfs_metrics_collector(Arc::clone(&signaller), config)?;
+    let root_thread = procfs_metrics_collector(Arc::clone(&signaller))?;
     threads.push(root_thread);
 
     // now start the sensor, before that create a MPSC channel and pass that to send events
