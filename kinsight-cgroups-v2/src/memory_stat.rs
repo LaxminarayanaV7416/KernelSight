@@ -1,6 +1,4 @@
-use kinsight_common::utils::line_tracker;
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -88,10 +86,9 @@ pub struct CgroupFSV2MemoryStatFields {
 }
 
 pub struct CgroupFSV2MemoryStatReader {
-    reader: KinsightReader<256>,
+    reader: KinsightReader<8192>,
     values: Box<CgroupFSV2MemoryStatFields>,
     previous_values: Box<CgroupFSV2MemoryStatFields>,
-    lines_map: Option<HashMap<usize, usize>>,
 }
 
 impl CgroupFSV2MemoryStatReader {
@@ -100,7 +97,6 @@ impl CgroupFSV2MemoryStatReader {
             reader: KinsightReader::new(path)?,
             values: Box::new(CgroupFSV2MemoryStatFields::default()),
             previous_values: Box::new(CgroupFSV2MemoryStatFields::default()),
-            lines_map: None,
         })
     }
 
@@ -182,16 +178,93 @@ impl CgroupFSV2MemoryStatReader {
             _ => {}
         }
     }
+
+    #[inline]
+    fn field_from_key(key: &[u8]) -> usize {
+        match key {
+            b"anon" => 1,
+            b"file" => 2,
+            b"kernel" => 3,
+            b"kernel_stack" => 4,
+            b"pagetables" => 5,
+            b"sec_pagetables" => 6,
+            b"percpu" => 7,
+            b"sock" => 8,
+            b"vmalloc" => 9,
+            b"shmem" => 10,
+            b"zswap" => 11,
+            b"zswapped" => 12,
+            b"zswap_incomp" => 13,
+            b"file_mapped" => 14,
+            b"file_dirty" => 15,
+            b"file_writeback" => 16,
+            b"swapcached" => 17,
+            b"anon_thp" => 18,
+            b"file_thp" => 19,
+            b"shmem_thp" => 20,
+            b"inactive_anon" => 21,
+            b"active_anon" => 22,
+            b"inactive_file" => 23,
+            b"active_file" => 24,
+            b"unevictable" => 25,
+            b"slab_reclaimable" => 26,
+            b"slab_unreclaimable" => 27,
+            b"slab" => 28,
+            b"hugetlb" => 29,
+            b"workingset_refault_anon" => 30,
+            b"workingset_refault_file" => 31,
+            b"workingset_activate_anon" => 32,
+            b"workingset_activate_file" => 33,
+            b"workingset_restore_anon" => 34,
+            b"workingset_restore_file" => 35,
+            b"workingset_nodereclaim" => 36,
+            b"pgdemote_kswapd" => 37,
+            b"pgdemote_direct" => 38,
+            b"pgdemote_khugepaged" => 39,
+            b"pgdemote_proactive" => 40,
+            b"pgsteal_kswapd" => 41,
+            b"pgsteal_direct" => 42,
+            b"pgsteal_khugepaged" => 43,
+            b"pgsteal_proactive" => 44,
+            b"pgscan_kswapd" => 45,
+            b"pgscan_direct" => 46,
+            b"pgscan_khugepaged" => 47,
+            b"pgscan_proactive" => 48,
+            b"pgrefill" => 49,
+            b"pgpromote_success" => 50,
+            b"pgscan" => 51,
+            b"pgsteal" => 52,
+            b"pswpin" => 53,
+            b"pswpout" => 54,
+            b"pgfault" => 55,
+            b"pgmajfault" => 56,
+            b"pgactivate" => 57,
+            b"pgdeactivate" => 58,
+            b"pglazyfree" => 59,
+            b"pglazyfreed" => 60,
+            b"swpin_zero" => 61,
+            b"swpout_zero" => 62,
+            b"zswpin" => 63,
+            b"zswpout" => 64,
+            b"zswpwb" => 65,
+            b"thp_fault_alloc" => 66,
+            b"thp_collapse_alloc" => 67,
+            b"thp_swpout" => 68,
+            b"thp_swpout_fallback" => 69,
+            b"numa_pages_migrated" => 70,
+            b"numa_pte_updates" => 71,
+            b"numa_hint_faults" => 72,
+            _ => 0,
+        }
+    }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2MemoryStatFields, HashMap<&str, (usize, bool)>>
-    for CgroupFSV2MemoryStatReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<&str, (usize, bool)>) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2MemoryStatFields> for CgroupFSV2MemoryStatReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -204,81 +277,77 @@ impl KinsightDataParserTrait<CgroupFSV2MemoryStatFields, HashMap<&str, (usize, b
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<&str, (usize, bool)>) {
-        if field_filter.is_empty() {
+    fn parse_buffer(&mut self) {
+        let buffer_len = self.reader.buffer_len;
+        // After read_and_parse swaps values and previous_values, values contains
+        // an older sample. Reset it so optional or missing kernel fields do not
+        // retain stale values.
+        *self.values = CgroupFSV2MemoryStatFields::default();
+
+        if buffer_len == 0 {
             return;
         }
-        // Fields vary between kernel versions. Build a name-based line map
-        // once, then reuse it for subsequent samples.
-        if self.lines_map.is_none() {
-            self.lines_map = Some(line_tracker(
-                &self.reader.buffer[..self.reader.buffer_len],
-                field_filter,
-                b' ',
-            ));
-        }
-        let mut line_number = 1usize;
-        let mut line_started = false;
-        let mut field = self
-            .lines_map
-            .as_ref()
-            .and_then(|lines| lines.get(&line_number))
-            .copied()
-            .unwrap_or(0);
+
+        let mut line_start = 0usize;
+        let mut field = 0usize;
         let mut key_finished = false;
+
         let mut value_started = false;
         let mut value_finished = false;
         let mut value = 0u64;
         let mut digit_count = 0usize;
         let mut valid = true;
-        for index in 0..self.reader.buffer_len {
-            // Copy the byte so set_field() can mutably borrow self.
-            let byte = self.reader.buffer[index];
-            if matches!(byte, b'\n' | b'\0') {
-                if line_started {
-                    if field > 0 && value_started {
-                        let parsed_value = if valid && digit_count > 0 { value } else { 0 };
 
-                        self.set_field(field, parsed_value);
-                    }
-                    line_number += 1;
+        for index in 0..buffer_len {
+            let byte = self.reader.buffer[index];
+
+            if matches!(byte, b'\n' | b'\0') {
+                if field > 0 && value_started {
+                    let parsed_value = if valid && digit_count > 0 { value } else { 0 };
+
+                    self.set_field(field, parsed_value);
                 }
-                line_started = false;
-                field = self
-                    .lines_map
-                    .as_ref()
-                    .and_then(|lines| lines.get(&line_number))
-                    .copied()
-                    .unwrap_or(0);
+
+                line_start = index + 1;
+                field = 0;
                 key_finished = false;
                 value_started = false;
                 value_finished = false;
                 value = 0;
                 digit_count = 0;
                 valid = true;
+
                 continue;
             }
-            line_started = true;
+
             if !key_finished {
                 if matches!(byte, b' ' | b'\t') {
+                    field = Self::field_from_key(&self.reader.buffer[line_start..index]);
                     key_finished = true;
                 }
+
                 continue;
             }
-            // Unknown and disabled fields are represented by field zero.
+
+            // Unknown fields are ignored, allowing newer kernels to add fields
+            // without breaking this parser.
             if field == 0 || value_finished {
                 continue;
             }
+
             match byte {
                 b'0'..=b'9' => {
                     value_started = true;
                     digit_count += 1;
-                    // Preserve parse_u64_swar's 20-digit limit.
+
+                    // Preserve the existing 20-digit limit.
                     if digit_count > 20 {
                         valid = false;
                         continue;
                     }
+
                     let digit = u64::from(byte - b'0');
+
                     value = match value
                         .checked_mul(10)
                         .and_then(|current| current.checked_add(digit))
@@ -290,23 +359,27 @@ impl KinsightDataParserTrait<CgroupFSV2MemoryStatFields, HashMap<&str, (usize, b
                         }
                     };
                 }
+
                 byte if byte.is_ascii_whitespace() => {
                     if value_started {
                         value_finished = true;
                     }
                 }
+
                 _ if value_started => {
-                    // Only the first contiguous decimal value is relevant.
                     value_finished = true;
+                    valid = false;
                 }
+
                 _ => {
                     valid = false;
                     value_finished = true;
                 }
             }
         }
-        // Handle a final line without trailing newline/NUL.
-        if line_started && field > 0 && value_started {
+
+        // Handle a final line without a newline or NUL terminator.
+        if field > 0 && value_started {
             let parsed_value = if valid && digit_count > 0 { value } else { 0 };
 
             self.set_field(field, parsed_value);

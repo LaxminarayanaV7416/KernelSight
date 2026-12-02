@@ -1,6 +1,4 @@
-use kinsight_common::utils::line_tracker;
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -12,10 +10,9 @@ frozen
  */
 
 pub struct CgroupFSV2CPUStatReader {
-    reader: KinsightReader<256>,
+    reader: KinsightReader<512>,
     values: Box<CgroupFSV2CPUStatFields>,
     previous_values: Box<CgroupFSV2CPUStatFields>,
-    lines_map: Option<HashMap<usize, usize>>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -38,7 +35,6 @@ impl CgroupFSV2CPUStatReader {
             reader: KinsightReader::new(path)?,
             values: Box::new(CgroupFSV2CPUStatFields::default()),
             previous_values: Box::new(CgroupFSV2CPUStatFields::default()),
-            lines_map: None,
         })
     }
 
@@ -58,16 +54,31 @@ impl CgroupFSV2CPUStatReader {
             _ => {}
         }
     }
+
+    #[inline]
+    fn field_from_key(key: &[u8]) -> usize {
+        match key {
+            b"usage_usec" => 1,
+            b"user_usec" => 2,
+            b"system_usec" => 3,
+            b"nice_usec" => 4,
+            b"core_sched.force_idle_usec" => 5,
+            b"nr_periods" => 6,
+            b"nr_throttled" => 7,
+            b"throttled_usec" => 8,
+            b"nr_bursts" => 9,
+            b"burst_usec" => 10,
+            _ => 0,
+        }
+    }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2CPUStatFields, HashMap<&str, (usize, bool)>>
-    for CgroupFSV2CPUStatReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<&str, (usize, bool)>) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2CPUStatFields> for CgroupFSV2CPUStatReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -80,116 +91,107 @@ impl KinsightDataParserTrait<CgroupFSV2CPUStatFields, HashMap<&str, (usize, bool
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<&str, (usize, bool)>) {
-        if field_filter.is_empty() {
+    fn parse_buffer(&mut self) {
+        let buffer_len = self.reader.buffer_len;
+
+        // values contains an older sample after the swap in read_and_parse.
+        // Reset it so fields omitted by the current kernel remain zero.
+        *self.values = CgroupFSV2CPUStatFields::default();
+
+        if buffer_len == 0 {
             return;
         }
-        // Build the line-to-field mapping once. CPU stat fields may vary by
-        // kernel and controller configuration, so name-based discovery is
-        // preferable to assuming fixed line positions.
-        if self.lines_map.is_none() {
-            self.lines_map = Some(line_tracker(
-                &self.reader.buffer[..self.reader.buffer_len],
-                field_filter,
-                b' ',
-            ));
-        }
-        let mut line_number = 1usize;
-        let mut line_started = false;
-        let mut field = self
-            .lines_map
-            .as_ref()
-            .and_then(|lines| lines.get(&line_number))
-            .copied()
-            .unwrap_or(0);
+
+        let mut line_start = 0usize;
+        let mut field = 0usize;
         let mut key_finished = false;
+
         let mut value_started = false;
         let mut value_finished = false;
         let mut value = 0u64;
         let mut digit_count = 0usize;
         let mut valid = true;
-        for index in 0..self.reader.buffer_len {
-            // Copy the byte so no immutable buffer borrow survives when
-            // set_field() mutably borrows self.
-            let byte = self.reader.buffer[index];
-            if matches!(byte, b'\n' | b'\0') {
-                if line_started {
-                    if field > 0 && value_started {
-                        let parsed_value = if valid && digit_count > 0 { value } else { 0 };
 
-                        self.set_field(field, parsed_value);
-                    }
-                    line_number += 1;
+        for index in 0..buffer_len {
+            let byte = self.reader.buffer[index];
+
+            if matches!(byte, b'\n' | b'\0') {
+                if field > 0 && value_started {
+                    let parsed_value = if valid && digit_count > 0 { value } else { 0 };
+
+                    self.set_field(field, parsed_value);
                 }
-                line_started = false;
-                field = self
-                    .lines_map
-                    .as_ref()
-                    .and_then(|lines| lines.get(&line_number))
-                    .copied()
-                    .unwrap_or(0);
+
+                line_start = index + 1;
+                field = 0;
                 key_finished = false;
                 value_started = false;
                 value_finished = false;
                 value = 0;
                 digit_count = 0;
                 valid = true;
+
                 continue;
             }
-            line_started = true;
+
             if !key_finished {
                 if matches!(byte, b' ' | b'\t') {
+                    field = Self::field_from_key(&self.reader.buffer[line_start..index]);
                     key_finished = true;
                 }
+
                 continue;
             }
-            // line_tracker maps unknown and disabled lines to field zero.
-            // Such lines only need to be scanned until their newline.
+
+            // Ignore unknown fields added by future kernels.
             if field == 0 || value_finished {
                 continue;
             }
+
             match byte {
                 b'0'..=b'9' => {
                     value_started = true;
                     digit_count += 1;
 
-                    // Preserve parse_u64_swar's maximum input length.
                     if digit_count > 20 {
                         valid = false;
                         continue;
                     }
+
                     let digit = u64::from(byte - b'0');
+
                     value = match value
                         .checked_mul(10)
                         .and_then(|current| current.checked_add(digit))
                     {
                         Some(value) => value,
-
                         None => {
                             valid = false;
                             continue;
                         }
                     };
                 }
+
                 byte if byte.is_ascii_whitespace() => {
                     if value_started {
                         value_finished = true;
                     }
                 }
+
                 _ if value_started => {
-                    // Only the first contiguous decimal value is relevant.
                     value_finished = true;
+                    valid = false;
                 }
+
                 _ => {
-                    // A non-whitespace character before the number makes this
-                    // selected line malformed.
                     valid = false;
                     value_finished = true;
                 }
             }
         }
-        // Handle a final line without newline/NUL termination.
-        if line_started && field > 0 && value_started {
+
+        // Handle input without a trailing newline or NUL.
+        if field > 0 && value_started {
             let parsed_value = if valid && digit_count > 0 { value } else { 0 };
 
             self.set_field(field, parsed_value);

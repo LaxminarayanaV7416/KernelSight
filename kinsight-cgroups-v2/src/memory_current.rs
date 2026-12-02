@@ -27,14 +27,12 @@ impl CgroupFSV2MemoryCurrentReader {
     }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2MemoryCurrentFields, usize>
-    for CgroupFSV2MemoryCurrentReader
-{
-    fn read_and_parse(&mut self, nothing: &usize) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2MemoryCurrentFields> for CgroupFSV2MemoryCurrentReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&nothing);
+            self.parse_buffer();
         }
         read_status
     }
@@ -47,7 +45,7 @@ impl KinsightDataParserTrait<CgroupFSV2MemoryCurrentFields, usize>
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, _: &usize) {
+    fn parse_buffer(&mut self) {
         let mut value = 0u64;
         let mut digit_count = 0usize;
         let mut started = false;

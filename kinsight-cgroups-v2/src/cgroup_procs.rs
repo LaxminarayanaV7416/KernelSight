@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::{swap, take};
 use std::path::PathBuf;
 
@@ -34,16 +33,14 @@ impl CgroupFSV2CgroupProcsReader {
     }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2CgroupProcsFields, HashMap<usize, bool>>
-    for CgroupFSV2CgroupProcsReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2CgroupProcsFields> for CgroupFSV2CgroupProcsReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
             // clear the pids vector and parse the buffer
             self.values.pids.clear();
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -56,7 +53,7 @@ impl KinsightDataParserTrait<CgroupFSV2CgroupProcsFields, HashMap<usize, bool>>
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, _: &HashMap<usize, bool>) {
+    fn parse_buffer(&mut self) {
         let mut pid_started = false;
         let mut pid = 0u64;
         let mut digit_count = 0usize;

@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 /*
@@ -40,14 +39,12 @@ impl CgroupFSV2CgroupEventReader {
     }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2CgroupEventFields, HashMap<usize, bool>>
-    for CgroupFSV2CgroupEventReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<usize, bool>) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2CgroupEventFields> for CgroupFSV2CgroupEventReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -60,11 +57,7 @@ impl KinsightDataParserTrait<CgroupFSV2CgroupEventFields, HashMap<usize, bool>>
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<usize, bool>) {
-        if field_filter.is_empty() {
-            return;
-        }
-
+    fn parse_buffer(&mut self) {
         let mut line_number = 1usize;
         let mut seen_separator = false;
         let mut value_parsed = false;
@@ -112,11 +105,7 @@ impl KinsightDataParserTrait<CgroupFSV2CgroupEventFields, HashMap<usize, bool>>
                     continue;
                 }
             };
-
-            if field_filter.get(&line_number).copied().unwrap_or(false) {
-                self.set_field(line_number, value);
-            }
-
+            self.set_field(line_number, value);
             value_parsed = true;
         }
     }

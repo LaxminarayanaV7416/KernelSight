@@ -1,6 +1,4 @@
-use kinsight_common::utils::line_tracker;
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 /*
@@ -25,7 +23,6 @@ pub struct CgroupFSV2MemoryEventReader {
     reader: KinsightReader<256>,
     values: Box<CgroupFSV2MemoryEventFields>,
     previous_values: Box<CgroupFSV2MemoryEventFields>,
-    lines_map: Option<HashMap<usize, usize>>,
 }
 
 impl CgroupFSV2MemoryEventReader {
@@ -34,7 +31,6 @@ impl CgroupFSV2MemoryEventReader {
             reader: KinsightReader::new(path)?,
             values: Box::new(CgroupFSV2MemoryEventFields::default()),
             previous_values: Box::new(CgroupFSV2MemoryEventFields::default()),
-            lines_map: None,
         })
     }
 
@@ -51,16 +47,28 @@ impl CgroupFSV2MemoryEventReader {
             _ => {}
         }
     }
+
+    #[inline]
+    fn field_from_key(key: &[u8]) -> usize {
+        match key {
+            b"low" => 1,
+            b"high" => 2,
+            b"max" => 3,
+            b"oom" => 4,
+            b"oom_kill" => 5,
+            b"oom_group_kill" => 6,
+            b"sock_throttled" => 7,
+            _ => 0,
+        }
+    }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2MemoryEventFields, HashMap<&str, (usize, bool)>>
-    for CgroupFSV2MemoryEventReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<&str, (usize, bool)>) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2MemoryEventFields> for CgroupFSV2MemoryEventReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -73,84 +81,76 @@ impl KinsightDataParserTrait<CgroupFSV2MemoryEventFields, HashMap<&str, (usize, 
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<&str, (usize, bool)>) {
-        if field_filter.is_empty() {
+    fn parse_buffer(&mut self) {
+        let buffer_len = self.reader.buffer_len;
+
+        // values contains an older sample after read_and_parse swaps the boxes.
+        // Reset it so fields omitted by this kernel do not retain stale values.
+        *self.values = CgroupFSV2MemoryEventFields::default();
+
+        if buffer_len == 0 {
             return;
         }
-        // Build the line-to-field mapping once and reuse it for subsequent
-        // samples. Available memory.events fields can vary by kernel.
-        if self.lines_map.is_none() {
-            self.lines_map = Some(line_tracker(
-                &self.reader.buffer[..self.reader.buffer_len],
-                field_filter,
-                b' ',
-            ));
-        }
-        let mut line_number = 1usize;
-        let mut line_started = false;
 
-        let mut field = self
-            .lines_map
-            .as_ref()
-            .and_then(|lines| lines.get(&line_number))
-            .copied()
-            .unwrap_or(0);
+        let mut line_start = 0usize;
+        let mut field = 0usize;
         let mut key_finished = false;
+
         let mut value_started = false;
         let mut value_finished = false;
         let mut value = 0u64;
         let mut digit_count = 0usize;
         let mut valid = true;
 
-        for index in 0..self.reader.buffer_len {
-            // Copy the byte so no immutable borrow into the reader survives
-            // when set_field() mutably borrows self.
+        for index in 0..buffer_len {
             let byte = self.reader.buffer[index];
-            if matches!(byte, b'\n' | b'\0') {
-                if line_started {
-                    if field > 0 && value_started {
-                        let parsed_value = if valid && digit_count > 0 { value } else { 0 };
 
-                        self.set_field(field, parsed_value);
-                    }
-                    line_number += 1;
+            if matches!(byte, b'\n' | b'\0') {
+                if field > 0 && value_started {
+                    let parsed_value = if valid && digit_count > 0 { value } else { 0 };
+
+                    self.set_field(field, parsed_value);
                 }
-                line_started = false;
-                field = self
-                    .lines_map
-                    .as_ref()
-                    .and_then(|lines| lines.get(&line_number))
-                    .copied()
-                    .unwrap_or(0);
+
+                line_start = index + 1;
+                field = 0;
                 key_finished = false;
                 value_started = false;
                 value_finished = false;
                 value = 0;
                 digit_count = 0;
                 valid = true;
+
                 continue;
             }
-            line_started = true;
+
             if !key_finished {
                 if matches!(byte, b' ' | b'\t') {
+                    field = Self::field_from_key(&self.reader.buffer[line_start..index]);
                     key_finished = true;
                 }
+
                 continue;
             }
-            // line_tracker maps unknown and disabled lines to field zero.
+
+            // Ignore fields introduced by newer kernels.
             if field == 0 || value_finished {
                 continue;
             }
+
             match byte {
                 b'0'..=b'9' => {
                     value_started = true;
                     digit_count += 1;
-                    // Preserve parse_u64_swar's maximum token length.
+
+                    // Keep the existing maximum token length.
                     if digit_count > 20 {
                         valid = false;
                         continue;
                     }
+
                     let digit = u64::from(byte - b'0');
+
                     value = match value
                         .checked_mul(10)
                         .and_then(|current| current.checked_add(digit))
@@ -162,22 +162,27 @@ impl KinsightDataParserTrait<CgroupFSV2MemoryEventFields, HashMap<&str, (usize, 
                         }
                     };
                 }
+
                 byte if byte.is_ascii_whitespace() => {
                     if value_started {
                         value_finished = true;
                     }
                 }
+
                 _ if value_started => {
                     value_finished = true;
+                    valid = false;
                 }
+
                 _ => {
                     valid = false;
                     value_finished = true;
                 }
             }
         }
-        // Handle a final line without trailing newline/NUL.
-        if line_started && field > 0 && value_started {
+
+        // Handle input without a trailing newline or NUL.
+        if field > 0 && value_started {
             let parsed_value = if valid && digit_count > 0 { value } else { 0 };
 
             self.set_field(field, parsed_value);

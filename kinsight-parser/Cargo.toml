@@ -8,5 +8,5 @@ kinsight-common = { path = "../kinsight-common" }
 kinsight-proc-parser = {path = "../kinsight-proc-parser" }
 kinsight-proc-pid-parser = {path = "../kinsight-proc-pid-parser" }
 kinsight-writer = {path = "../kinsight-writer" }
-# kinsight-cgroups-v2 = {path = "../kinsight-cgroups-v2" }
+kinsight-cgroups-v2 = {path = "../kinsight-cgroups-v2" }
 papaya = "0.2.5"

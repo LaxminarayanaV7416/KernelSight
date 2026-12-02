@@ -1,5 +1,4 @@
 use kinsight_common::{KinsightDataParserTrait, KinsightReader, Result};
-use std::collections::HashMap;
 use std::mem::swap;
 use std::path::PathBuf;
 
@@ -9,6 +8,7 @@ populated
 frozen
     1 if the cgroup is frozen; otherwise, 0.
  */
+const MAX_KEY: &'static [u8; 3] = b"max";
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CgroupFSV2PidsEventFields {
@@ -31,14 +31,12 @@ impl CgroupFSV2PidsEventReader {
     }
 }
 
-impl KinsightDataParserTrait<CgroupFSV2PidsEventFields, HashMap<&str, (usize, bool)>>
-    for CgroupFSV2PidsEventReader
-{
-    fn read_and_parse(&mut self, field_filter: &HashMap<&str, (usize, bool)>) -> bool {
+impl KinsightDataParserTrait<CgroupFSV2PidsEventFields> for CgroupFSV2PidsEventReader {
+    fn read_and_parse(&mut self) -> bool {
         let read_status = self.reader.read();
         if read_status {
             swap(&mut self.values, &mut self.previous_values);
-            self.parse_buffer(&field_filter);
+            self.parse_buffer();
         }
         read_status
     }
@@ -51,16 +49,7 @@ impl KinsightDataParserTrait<CgroupFSV2PidsEventFields, HashMap<&str, (usize, bo
         &self.previous_values
     }
 
-    fn parse_buffer(&mut self, field_filter: &HashMap<&str, (usize, bool)>) {
-        let max_enabled = field_filter
-            .get("max")
-            .map(|(_, enabled)| *enabled)
-            .unwrap_or(false);
-
-        if !max_enabled {
-            return;
-        }
-        const MAX_KEY: &[u8] = b"max";
+    fn parse_buffer(&mut self) {
         let mut key_index = 0usize;
         let mut key_matches = true;
         let mut key_finished = false;
