@@ -6,285 +6,616 @@ use rustix::net::{
     netlink::{self, SocketAddrNetlink},
 };
 
-// ============================================================
-// Kernel UAPI constants
-// ============================================================
-
-const CN_IDX_PROC: u32 = 1;
-const CN_VAL_PROC: u32 = 1;
-
+// Netlink protocol
 const NLMSG_ERROR: u16 = 2;
-const NLMSG_DONE: u16 = 3;
+const NLMSG_OVERRUN: u16 = 4;
 
-const PROC_CN_MCAST_LISTEN: u32 = 1;
+const NLM_F_REQUEST: u16 = 1;
+const NLM_F_ACK: u16 = 4;
 
-// https://github.com/torvalds/linux/blob/master/include/uapi/linux/cn_proc.h
-const PROC_EVENT_NONE: u32 = 0;
-const PROC_EVENT_FORK: u32 = 0x00000001;
-const PROC_EVENT_EXEC: u32 = 0x00000002;
-const PROC_EVENT_EXIT: u32 = 0x80000000;
-const PROC_NONZERO_EXIT: u32 = 0x20000000;
-const PROC_COREDUMP_EXIT: u32 = 0x40000000;
+// Generic Netlink controller
+const GENL_ID_CTRL: u16 = 0x10;
+const CTRL_CMD_GETFAMILY: u8 = 3;
 
+const CTRL_ATTR_FAMILY_ID: u16 = 1;
+const CTRL_ATTR_FAMILY_NAME: u16 = 2;
+
+// Taskstats commands
+const TASKSTATS_CMD_GET: u8 = 1;
+const TASKSTATS_CMD_NEW: u8 = 2;
+
+const TASKSTATS_CMD_ATTR_REGISTER_CPUMASK: u16 = 3;
+const TASKSTATS_CMD_ATTR_DEREGISTER_CPUMASK: u16 = 4;
+
+// Taskstats response attributes
+const TASKSTATS_TYPE_PID: u16 = 1;
+const TASKSTATS_TYPE_TGID: u16 = 2;
+const TASKSTATS_TYPE_STATS: u16 = 3;
+const TASKSTATS_TYPE_AGGR_PID: u16 = 4;
+const TASKSTATS_TYPE_AGGR_TGID: u16 = 5;
+
+// Netlink header sizes
 const NLMSG_HDR_LEN: usize = 16;
-const CNMSG_HDR_LEN: usize = 20;
-const PROC_EVENT_HDR_LEN: usize = 16;
+const GENL_HDR_LEN: usize = 4;
+const NLA_HDR_LEN: usize = 4;
 
-// ============================================================
-// Binary parsing utilities
-// ============================================================
+const NLA_TYPE_MASK: u16 = 0x3fff;
 
-#[inline(always)]
-fn read_u16(buf: &[u8], offset: usize) -> u16 {
-    u16::from_ne_bytes(buf[offset..offset + 2].try_into().unwrap())
+// Since Taskstats version 12:
+// This flag identifies the last task exiting a thread group.
+const AGROUP: u8 = 0x20;
+
+#[inline]
+fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_ne_bytes(
+        data.get(offset..offset + 2)?.try_into().ok()?,
+    ))
 }
 
-#[inline(always)]
-fn read_u32(buf: &[u8], offset: usize) -> u32 {
-    u32::from_ne_bytes(buf[offset..offset + 4].try_into().unwrap())
+#[inline]
+fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_ne_bytes(
+        data.get(offset..offset + 4)?.try_into().ok()?,
+    ))
 }
 
-#[inline(always)]
-fn read_u64(buf: &[u8], offset: usize) -> u64 {
-    u64::from_ne_bytes(buf[offset..offset + 8].try_into().unwrap())
+#[inline]
+fn read_u64(data: &[u8], offset: usize) -> Option<u64> {
+    Some(u64::from_ne_bytes(
+        data.get(offset..offset + 8)?.try_into().ok()?,
+    ))
 }
 
-#[inline(always)]
-fn write_u16(buf: &mut [u8], offset: usize, value: u16) {
-    buf[offset..offset + 2].copy_from_slice(&value.to_ne_bytes());
+#[inline]
+fn align4(value: usize) -> usize {
+    (value + 3) & !3
 }
 
-#[inline(always)]
-fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
-    buf[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
+struct Attributes<'a> {
+    buffer: &'a [u8],
 }
 
-// ============================================================
-// Create Netlink socket
-// ============================================================
+impl<'a> Attributes<'a> {
+    fn new(buffer: &'a [u8]) -> Self {
+        Self { buffer }
+    }
+}
+
+impl<'a> Iterator for Attributes<'a> {
+    type Item = (u16, &'a [u8]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.buffer.len() < NLA_HDR_LEN {
+            return None;
+        }
+
+        let len = read_u16(self.buffer, 0)? as usize;
+        let kind = read_u16(self.buffer, 2)? & NLA_TYPE_MASK;
+
+        if len < NLA_HDR_LEN || len > self.buffer.len() {
+            self.buffer = &[];
+            return None;
+        }
+
+        let payload = &self.buffer[NLA_HDR_LEN..len];
+
+        let next = align4(len).min(self.buffer.len());
+
+        self.buffer = &self.buffer[next..];
+
+        Some((kind, payload))
+    }
+}
+
+struct NetlinkMessage<'a> {
+    kind: u16,
+    sequence: u32,
+    payload: &'a [u8],
+}
+
+struct Messages<'a> {
+    buffer: &'a [u8],
+}
+
+impl<'a> Messages<'a> {
+    fn new(buffer: &'a [u8]) -> Self {
+        Self { buffer }
+    }
+}
+
+impl<'a> Iterator for Messages<'a> {
+    type Item = NetlinkMessage<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.buffer.len() < NLMSG_HDR_LEN {
+            return None;
+        }
+
+        let len = read_u32(self.buffer, 0)? as usize;
+
+        if len < NLMSG_HDR_LEN || len > self.buffer.len() {
+            self.buffer = &[];
+            return None;
+        }
+
+        let kind = read_u16(self.buffer, 4)?;
+        let sequence = read_u32(self.buffer, 8)?;
+
+        let payload = &self.buffer[NLMSG_HDR_LEN..len];
+
+        let next = align4(len).min(self.buffer.len());
+
+        self.buffer = &self.buffer[next..];
+
+        Some(NetlinkMessage {
+            kind,
+            sequence,
+            payload,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct TaskStats<'a> {
+    pub version: u16,
+
+    pub pid: u32,
+    pub ppid: u32,
+    pub tgid: Option<u32>,
+
+    pub comm: &'a str,
+    pub exit_code: u32,
+
+    pub group_dead: Option<bool>,
+
+    pub elapsed_us: u64,
+    pub user_cpu_us: u64,
+    pub system_cpu_us: u64,
+
+    pub peak_rss_kib: Option<u64>,
+    pub peak_vm_kib: Option<u64>,
+
+    pub minor_faults: u64,
+    pub major_faults: u64,
+
+    pub read_bytes: Option<u64>,
+    pub write_bytes: Option<u64>,
+
+    pub voluntary_context_switches: Option<u64>,
+    pub involuntary_context_switches: Option<u64>,
+
+    pub cpu_delay_ns: u64,
+    pub block_io_delay_ns: u64,
+
+    pub start_time_secs: Option<u64>,
+}
+
+impl<'a> TaskStats<'a> {
+    pub fn parse(data: &'a [u8]) -> Option<Self> {
+        let version = read_u16(data, 0)?;
+
+        let comm_bytes = data.get(80..112)?;
+
+        let comm_len = comm_bytes
+            .iter()
+            .position(|&x| x == 0)
+            .unwrap_or(comm_bytes.len());
+
+        let comm = std::str::from_utf8(&comm_bytes[..comm_len]).unwrap_or("<non-UTF8>");
+
+        Some(Self {
+            version,
+
+            exit_code: read_u32(data, 4)?,
+
+            group_dead: if version >= 12 {
+                Some(*data.get(8)? & AGROUP != 0)
+            } else {
+                None
+            },
+
+            cpu_delay_ns: read_u64(data, 24)?,
+            block_io_delay_ns: read_u64(data, 40)?,
+
+            comm,
+
+            pid: read_u32(data, 128)?,
+            ppid: read_u32(data, 132)?,
+
+            elapsed_us: read_u64(data, 144)?,
+            user_cpu_us: read_u64(data, 152)?,
+            system_cpu_us: read_u64(data, 160)?,
+
+            minor_faults: read_u64(data, 168)?,
+            major_faults: read_u64(data, 176)?,
+
+            peak_rss_kib: read_u64(data, 200),
+            peak_vm_kib: read_u64(data, 208),
+
+            read_bytes: read_u64(data, 248),
+            write_bytes: read_u64(data, 256),
+
+            voluntary_context_switches: read_u64(data, 272),
+            involuntary_context_switches: read_u64(data, 280),
+
+            start_time_secs: if version >= 10 {
+                read_u64(data, 344)
+            } else {
+                read_u32(data, 136).map(u64::from)
+            },
+
+            tgid: if version >= 12 {
+                read_u32(data, 368)
+            } else {
+                None
+            },
+        })
+    }
+}
 
 fn create_socket() -> Result<OwnedFd> {
     let socket = net::socket_with(
         AddressFamily::NETLINK,
-        SocketType::DGRAM,
+        SocketType::RAW,
         SocketFlags::CLOEXEC,
-        Some(netlink::CONNECTOR),
+        Some(netlink::GENERIC),
     )?;
 
-    // Port ID = 0: kernel assigns an available local port ID.
-    // Groups = 1: subscribe to process connector multicast group.
-    let local_addr = SocketAddrNetlink::new(0, CN_IDX_PROC);
+    let local_addr = SocketAddrNetlink::new(0, 0);
 
     net::bind(&socket, &local_addr)?;
+
+    net::sockopt::set_socket_recv_buffer_size(&socket, 4 * 1024 * 1024)?;
 
     Ok(socket)
 }
 
-// ============================================================
-// Subscribe to kernel process events
-// ============================================================
+fn send_request(
+    socket: &OwnedFd,
+    family_id: u16,
+    command: u8,
+    version: u8,
+    flags: u16,
+    sequence: u32,
+    attribute_type: u16,
+    attribute_payload: &[u8],
+) -> Result<()> {
+    let attribute_len = NLA_HDR_LEN + attribute_payload.len();
 
-fn subscribe(socket: &OwnedFd) -> Result<()> {
-    // nlmsghdr = 16 bytes
-    // cn_msg   = 20 bytes
-    // proc_input = 8 bytes
-    let mut message = [0u8; 44];
+    let message_len = NLMSG_HDR_LEN + GENL_HDR_LEN + align4(attribute_len);
 
-    let message_len = message.len() as u32;
+    let mut buffer = [0u8; 4096];
 
-    // Netlink header
-    write_u32(&mut message, 0, message_len);
-    write_u16(&mut message, 4, NLMSG_DONE);
+    if message_len > buffer.len() {
+        return Err(Errno::INVAL);
+    }
 
-    // Connector header
-    write_u32(&mut message, 16, CN_IDX_PROC);
-    write_u32(&mut message, 20, CN_VAL_PROC);
+    // struct nlmsghdr
+    buffer[0..4].copy_from_slice(&(message_len as u32).to_ne_bytes());
 
-    // Connector payload length
-    write_u16(&mut message, 32, 8);
+    buffer[4..6].copy_from_slice(&family_id.to_ne_bytes());
 
-    // struct proc_input.mcast_op
-    write_u32(&mut message, 36, PROC_CN_MCAST_LISTEN);
+    buffer[6..8].copy_from_slice(&flags.to_ne_bytes());
 
-    // struct proc_input.event_type
-    write_u32(
-        &mut message,
-        40,
-        PROC_EVENT_FORK
-            | PROC_EVENT_EXEC
-            | PROC_EVENT_EXIT
-            | PROC_NONZERO_EXIT
-            | PROC_COREDUMP_EXIT,
-    );
+    buffer[8..12].copy_from_slice(&sequence.to_ne_bytes());
 
-    // Destination port ID = 0 means kernel.
-    let kernel_addr = SocketAddrNetlink::new(0, 0);
+    // struct genlmsghdr
+    buffer[16] = command;
+    buffer[17] = version;
 
-    net::sendto(socket, &message, SendFlags::empty(), &kernel_addr)?;
+    // struct nlattr
+    buffer[20..22].copy_from_slice(&(attribute_len as u16).to_ne_bytes());
+
+    buffer[22..24].copy_from_slice(&attribute_type.to_ne_bytes());
+
+    // Attribute payload
+    buffer[24..24 + attribute_payload.len()].copy_from_slice(attribute_payload);
+
+    let kernel = SocketAddrNetlink::new(0, 0);
+
+    net::sendto(socket, &buffer[..message_len], SendFlags::empty(), &kernel)?;
 
     Ok(())
 }
 
-// ============================================================
-// Process individual kernel events
-// ============================================================
-
-fn process_event(event: &[u8]) -> Result<()> {
-    if event.len() < PROC_EVENT_HDR_LEN {
-        return Ok(());
-    }
-
-    let event_type = read_u32(event, 0);
-    let cpu = read_u32(event, 4);
-    let timestamp_ns = read_u64(event, 8);
-
-    match event_type {
-        PROC_EVENT_NONE if event.len() >= 20 => {
-            let error = read_u32(event, 16);
-
-            if error != 0 {
-                return Err(Errno::from_raw_os_error(error as i32));
-            }
-
-            println!("[NETLINK] Subscription acknowledged");
-        }
-
-        PROC_EVENT_FORK if event.len() >= 32 => {
-            let parent_pid = read_u32(event, 16);
-            let parent_tgid = read_u32(event, 20);
-
-            let child_pid = read_u32(event, 24);
-            let child_tgid = read_u32(event, 28);
-
-            if child_pid == child_tgid {
-                println!(
-                    "[PROCESS CREATED] PID={} PPID={} CPU={} TS={}",
-                    child_pid, parent_tgid, cpu, timestamp_ns,
-                );
-            } else {
-                println!(
-                    "[THREAD CREATED] TID={} TGID={} ParentTID={}",
-                    child_pid, child_tgid, parent_pid,
-                );
-            }
-        }
-
-        PROC_EVENT_EXEC if event.len() >= 24 => {
-            let pid = read_u32(event, 16);
-            let tgid = read_u32(event, 20);
-
-            println!(
-                "[PROCESS EXEC] PID={} TGID={} CPU={} TS={}",
-                pid, tgid, cpu, timestamp_ns,
-            );
-        }
-
-        PROC_EVENT_EXIT if event.len() >= 32 => {
-            let pid = read_u32(event, 16);
-            let tgid = read_u32(event, 20);
-
-            let exit_code = read_u32(event, 24);
-            let exit_signal = read_u32(event, 28);
-
-            if pid == tgid {
-                println!(
-                    "[LEADER EXITED] PID={} Code={} Signal={} TS={}",
-                    pid, exit_code, exit_signal, timestamp_ns,
-                );
-            } else {
-                println!("[THREAD EXITED] TID={} TGID={}", pid, tgid,);
-            }
-        }
-
-        // PROC_COREDUMP_EXIT if event.len() >=
-        _ => {}
-    }
-
-    Ok(())
-}
-
-// ============================================================
-// Parse received Netlink datagram
-// ============================================================
-
-fn parse_messages(buffer: &[u8]) -> Result<()> {
-    let mut offset = 0;
-
-    while offset + NLMSG_HDR_LEN <= buffer.len() {
-        let message_len = read_u32(buffer, offset) as usize;
-        let message_type = read_u16(buffer, offset + 4);
-
-        if message_len < NLMSG_HDR_LEN || message_len > buffer.len() - offset {
-            break;
-        }
-
-        let payload = &buffer[offset + NLMSG_HDR_LEN..offset + message_len];
-
-        if message_type == NLMSG_ERROR {
-            if payload.len() >= 4 {
-                let error = read_u32(payload, 0) as i32;
-
-                if error < 0 {
-                    return Err(Errno::from_raw_os_error(-error));
-                }
-            }
-        } else if payload.len() >= CNMSG_HDR_LEN {
-            let idx = read_u32(payload, 0);
-            let val = read_u32(payload, 4);
-            let data_len = read_u16(payload, 16) as usize;
-
-            if idx == CN_IDX_PROC && val == CN_VAL_PROC && CNMSG_HDR_LEN + data_len <= payload.len()
-            {
-                let event = &payload[CNMSG_HDR_LEN..CNMSG_HDR_LEN + data_len];
-
-                process_event(event)?;
-            }
-        }
-
-        // NLMSG_ALIGN: align to the next 4-byte boundary.
-        offset += (message_len + 3) & !3;
-    }
-
-    Ok(())
-}
-
-// ============================================================
-// Event loop
-// ============================================================
-
-fn main() -> Result<()> {
-    let socket = create_socket()?;
-
-    subscribe(&socket)?;
-
-    // Single allocation, reused for every receive.
-    let mut buffer = [0u8; 65536];
-
-    println!("Listening for Linux process events...");
-
+fn receive(socket: &OwnedFd, buffer: &mut [u8]) -> Result<usize> {
     loop {
-        match net::recv(&socket, &mut buffer[..], RecvFlags::TRUNC) {
-            Ok((copied, received)) => {
+        match net::recvfrom(socket, &mut *buffer, RecvFlags::TRUNC) {
+            Ok((copied, received, sender)) => {
                 if received > copied {
-                    eprintln!("Netlink datagram truncated");
+                    return Err(Errno::MSGSIZE);
+                }
+
+                let Some(sender) = sender else {
+                    continue;
+                };
+
+                let Ok(sender) = SocketAddrNetlink::try_from(sender) else {
+                    continue;
+                };
+
+                // Only accept kernel-originated messages.
+                if sender.pid() != 0 {
                     continue;
                 }
 
-                parse_messages(&buffer[..copied])?;
+                return Ok(copied);
             }
 
             Err(Errno::INTR) => continue,
 
-            Err(Errno::NOBUFS) => {
-                eprintln!("Netlink event loss detected");
-
-                // KernelInsight:
-                // Trigger process registry reconciliation.
-
-                continue;
-            }
-
             Err(error) => return Err(error),
         }
     }
+}
+
+fn check_netlink_error(payload: &[u8]) -> Result<()> {
+    let error = read_u32(payload, 0).ok_or(Errno::INVAL)? as i32;
+
+    if error == 0 {
+        return Ok(());
+    }
+
+    if error < 0 {
+        return Err(Errno::from_raw_os_error(-error));
+    }
+
+    Err(Errno::INVAL)
+}
+
+fn resolve_taskstats_family(socket: &OwnedFd) -> Result<u16> {
+    const SEQUENCE: u32 = 1;
+
+    send_request(
+        socket,
+        GENL_ID_CTRL,
+        CTRL_CMD_GETFAMILY,
+        2,
+        NLM_F_REQUEST,
+        SEQUENCE,
+        CTRL_ATTR_FAMILY_NAME,
+        b"TASKSTATS\0",
+    )?;
+
+    let mut buffer = [0u8; 65536];
+
+    loop {
+        let len = receive(socket, &mut buffer)?;
+
+        for message in Messages::new(&buffer[..len]) {
+            if message.sequence != SEQUENCE {
+                continue;
+            }
+
+            if message.kind == NLMSG_ERROR {
+                check_netlink_error(message.payload)?;
+                continue;
+            }
+
+            if message.kind != GENL_ID_CTRL {
+                continue;
+            }
+
+            let Some(attributes) = message.payload.get(GENL_HDR_LEN..) else {
+                continue;
+            };
+
+            for (kind, payload) in Attributes::new(attributes) {
+                if kind == CTRL_ATTR_FAMILY_ID {
+                    return read_u16(payload, 0).ok_or(Errno::INVAL);
+                }
+            }
+        }
+    }
+}
+
+fn register_exit_events(socket: &OwnedFd, family_id: u16, cpu_list: &[u8]) -> Result<()> {
+    const SEQUENCE: u32 = 2;
+
+    send_request(
+        socket,
+        family_id,
+        TASKSTATS_CMD_GET,
+        1,
+        NLM_F_REQUEST | NLM_F_ACK,
+        SEQUENCE,
+        TASKSTATS_CMD_ATTR_REGISTER_CPUMASK,
+        cpu_list,
+    )
+}
+
+fn process_taskstats_message(payload: &[u8]) {
+    if payload.len() < GENL_HDR_LEN {
+        return;
+    }
+
+    if payload[0] != TASKSTATS_CMD_NEW {
+        return;
+    }
+
+    let attributes = &payload[GENL_HDR_LEN..];
+
+    for (kind, nested) in Attributes::new(attributes) {
+        let is_group = match kind {
+            TASKSTATS_TYPE_AGGR_PID => false,
+            TASKSTATS_TYPE_AGGR_TGID => true,
+            _ => continue,
+        };
+
+        let mut id = None;
+        let mut stats_data = None;
+
+        for (nested_kind, data) in Attributes::new(nested) {
+            match nested_kind {
+                TASKSTATS_TYPE_PID | TASKSTATS_TYPE_TGID => {
+                    id = read_u32(data, 0);
+                }
+
+                TASKSTATS_TYPE_STATS => {
+                    stats_data = Some(data);
+                }
+
+                _ => {}
+            }
+        }
+
+        let (Some(id), Some(data)) = (id, stats_data) else {
+            continue;
+        };
+
+        let Some(stats) = TaskStats::parse(data) else {
+            continue;
+        };
+
+        if is_group {
+            println!(
+                "[GROUP ACCOUNTING] TGID={} CPU_DELAY={}ns",
+                id, stats.cpu_delay_ns,
+            );
+
+            continue;
+        }
+
+        println!(
+            "[TASK EXITED] \
+             TID={} TGID={:?} PPID={} COMM={} \
+             GROUP_DEAD={:?} \
+             LIFETIME={}us USER_CPU={}us SYSTEM_CPU={}us \
+             PEAK_RSS={:?}KiB \
+             MINFLT={} MAJFLT={} \
+             READ={:?}B WRITE={:?}B \
+             NVCSW={:?} NIVCSW={:?} \
+             CPU_DELAY={}ns",
+            id,
+            stats.tgid,
+            stats.ppid,
+            stats.comm,
+            stats.group_dead,
+            stats.elapsed_us,
+            stats.user_cpu_us,
+            stats.system_cpu_us,
+            stats.peak_rss_kib,
+            stats.minor_faults,
+            stats.major_faults,
+            stats.read_bytes,
+            stats.write_bytes,
+            stats.voluntary_context_switches,
+            stats.involuntary_context_switches,
+            stats.cpu_delay_ns,
+        );
+    }
+}
+
+pub struct TaskStatsListener {
+    socket: OwnedFd,
+    family_id: u16,
+    cpu_list: Vec<u8>,
+}
+
+impl TaskStatsListener {
+    pub fn new() -> Result<Self> {
+        let socket = create_socket()?;
+
+        let family_id = resolve_taskstats_family(&socket)?;
+
+        let possible_cpus = std::fs::read_to_string("/sys/devices/system/cpu/possible")
+            .map_err(|e| Errno::from_raw_os_error(e.raw_os_error().unwrap_or(22)))?;
+
+        let mut cpu_list = possible_cpus.trim().as_bytes().to_vec();
+
+        cpu_list.push(0);
+
+        register_exit_events(&socket, family_id, &cpu_list)?;
+
+        println!("[TASKSTATS] Family ID: {}", family_id,);
+
+        println!("[TASKSTATS] Registering CPUs: {}", possible_cpus.trim(),);
+
+        Ok(Self {
+            socket,
+            family_id,
+            cpu_list,
+        })
+    }
+
+    pub fn socket(&self) -> &OwnedFd {
+        &self.socket
+    }
+
+    pub fn listen(&self) -> Result<()> {
+        let mut buffer = [0u8; 65536];
+
+        loop {
+            let len = match receive(&self.socket, &mut buffer) {
+                Ok(len) => len,
+
+                Err(Errno::NOBUFS) => {
+                    eprintln!(
+                        "[TASKSTATS] Events lost: \
+                         socket queue overflow"
+                    );
+
+                    continue;
+                }
+
+                Err(Errno::MSGSIZE) => {
+                    eprintln!("[TASKSTATS] Datagram truncated");
+
+                    continue;
+                }
+
+                Err(error) => return Err(error),
+            };
+
+            self.process_datagram(&buffer[..len])?;
+        }
+    }
+
+    pub fn process_datagram(&self, buffer: &[u8]) -> Result<()> {
+        for message in Messages::new(buffer) {
+            match message.kind {
+                NLMSG_ERROR => {
+                    check_netlink_error(message.payload)?;
+
+                    if message.sequence == 2 {
+                        println!("[TASKSTATS] Registration acknowledged");
+                    }
+                }
+
+                NLMSG_OVERRUN => {
+                    eprintln!("[TASKSTATS] Netlink overrun");
+                }
+
+                kind if kind == self.family_id => {
+                    process_taskstats_message(message.payload);
+                }
+
+                _ => {}
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl Drop for TaskStatsListener {
+    fn drop(&mut self) {
+        // Best-effort deregistration.
+        let _ = send_request(
+            &self.socket,
+            self.family_id,
+            TASKSTATS_CMD_GET,
+            1,
+            NLM_F_REQUEST,
+            3,
+            TASKSTATS_CMD_ATTR_DEREGISTER_CPUMASK,
+            &self.cpu_list,
+        );
+    }
+}
+
+fn main() -> rustix::io::Result<()> {
+    let listener = TaskStatsListener::new()?;
+
+    listener.listen()
 }
