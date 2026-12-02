@@ -1,5 +1,5 @@
 pub mod cgroup_constants;
-pub mod config;
+mod config;
 mod enums;
 mod errors;
 pub mod procfs_constants;
@@ -7,6 +7,7 @@ mod reader;
 mod sys_call_utils;
 pub mod utils;
 
+pub use config::Config;
 pub use enums::{CGROUP_TYPE, CPU_CORES, CPU_HZ, CgroupType};
 pub use errors::{ProcParserError, Result};
 pub use reader::{KinsightDataParserTrait, KinsightReader};
