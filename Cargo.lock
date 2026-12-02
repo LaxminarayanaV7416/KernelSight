@@ -95,6 +95,7 @@ dependencies = [
  "kinsight-parser",
  "kinsight-writer",
  "libc",
+ "rustix",
  "serde",
  "signal-hook",
 ]

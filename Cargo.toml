@@ -22,6 +22,7 @@ edition = "2024"
 serde = { version = "1.0.229", features = ["derive"] }
 basic-toml = { version = "0.1.10", features = [] }
 libc = { version = "0.2.189", features = [] }
+rustix = { version = "1.1.6", features = ["thread", "time", "param", "net"] }
 
 [build]
 rustflags = ["-C", "target-cpu=native"]
@@ -42,4 +43,5 @@ kinsight-writer = {path = "./kinsight-writer" }
 serde = { workspace = true }
 basic-toml = { workspace = true }
 libc = { workspace = true }
+rustix = { workspace = true }
 signal-hook = "0.4.4"
