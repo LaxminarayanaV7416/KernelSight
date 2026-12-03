@@ -4,7 +4,7 @@ mod message_writer;
 mod messages;
 mod writer;
 
-pub use enums::PIDActions;
+pub use enums::{CgroupActions, PIDActions};
 pub use message_pool::{MessagePool, initiate_generic_mpsc_channel, initiate_mpsc_channel};
 pub use message_writer::start_message_writer;
 pub use messages::{

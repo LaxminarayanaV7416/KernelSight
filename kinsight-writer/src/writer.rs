@@ -25,7 +25,7 @@ where
     T: Debug,
 {
     fn write(&mut self, data: &T) -> Result<()> {
-        println!("{data:#?}");
+        println!("{data:?}");
         Ok(())
     }
 }
@@ -39,7 +39,7 @@ where
     T: Debug,
 {
     fn write(&mut self, data: &T) -> Result<()> {
-        println!("{data:#?}");
+        println!("{data:?}");
         Ok(())
     }
 }

@@ -11,10 +11,10 @@ use kinsight_proc_pid_parser::ProcFSPIDStatusReader;
 use kinsight_proc_pid_parser::parse_procfs_pid_cgroup;
 use kinsight_proc_pid_parser::parse_procfs_pid_cmdline;
 use kinsight_proc_pid_parser::parse_procfs_pid_comm;
+use kinsight_writer::CgroupActions;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use papaya::HashMap;
-use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -33,7 +33,7 @@ pub struct PidReaders {
 }
 
 impl PidReaders {
-    fn new(pid: u64) -> Result<Self> {
+    fn new(pid: u64, transmitter_cgroups: &Sender<CgroupActions>) -> Result<Self> {
         let pid_root = Path::new(PROC_FS_ROOT_PATH).join(pid.to_string());
         let pid_stat_path = pid_root.join(PROC_PID_STAT_FILE_SLUG);
         let pid_status_path = pid_root.join(PROC_PID_STATUS_FILE_SLUG);
@@ -41,6 +41,15 @@ impl PidReaders {
         let stat_reader = Mutex::new(ProcFSPIDStatReader::new(&pid_stat_path)?);
         let status_reader = Mutex::new(ProcFSPIDStatusReader::new(&pid_status_path)?);
         let schedstat_reader = Mutex::new(ProcFSPIDSchedStatReader::new(&pid_schedstat_path)?);
+        let cgroup = parse_procfs_pid_cgroup(pid)?;
+        let cgroup_message = cgroup.trim_end();
+        match cgroup_message.get(4..) {
+            Some(cgroup_msg) => {
+                let msg = CgroupActions::Add(cgroup_msg.to_owned());
+                transmitter_cgroups.send(msg).is_err();
+            }
+            None => (),
+        }
 
         Ok(Self {
             stat: stat_reader,
@@ -48,7 +57,7 @@ impl PidReaders {
             schedstat: schedstat_reader,
             cmdline: Mutex::new(parse_procfs_pid_cmdline(pid)?),
             comm: Mutex::new(parse_procfs_pid_comm(pid)?),
-            cgroup: Mutex::new(parse_procfs_pid_cgroup(pid)?),
+            cgroup: Mutex::new(cgroup_message.to_owned()),
             previous_timestamp: Mutex::new(monotonic()),
         })
     }
@@ -86,17 +95,17 @@ impl PidsProcFS {
         }
     }
 
-    pub fn add(&self, pid: u64) -> bool {
-        // here if error occurs the pid have vanished from memory
-        // before we catch it, so no need to worry just return false
+    pub fn add(&self, pid: u64, transmitter_cgroups: &Sender<CgroupActions>) -> bool {
         let pinned = self.pids.pin();
-        match PidReaders::new(pid) {
-            Ok(reader) => {
-                pinned.insert(pid, reader);
-                return true;
-            }
-            Err(_) => false,
+        if pinned.contains_key(&pid) {
+            return true;
         }
+        let reader = match PidReaders::new(pid, transmitter_cgroups) {
+            Ok(reader) => reader,
+            Err(_) => return false,
+        };
+        pinned.insert(pid, reader);
+        true
     }
 
     pub fn remove(&self, pid: u64) -> bool {
@@ -188,30 +197,6 @@ impl PidsProcFS {
         };
         message.time = current_time;
         message.time_delta = (current_time - previous_time).max(0.0);
-        {
-            let Ok(cgroup) = pid_reader.cgroup.lock() else {
-                return false;
-            };
-
-            message.cgroup.clear();
-            message.cgroup.push_str(&cgroup);
-        }
-        {
-            let Ok(comm) = pid_reader.comm.lock() else {
-                return false;
-            };
-            message.comm.clear();
-            message.comm.push_str(&comm);
-        }
-
-        {
-            let Ok(cmdline) = pid_reader.cmdline.lock() else {
-                return false;
-            };
-            message.cmdline.clear();
-            message.cmdline.push_str(&cmdline);
-        }
-
         {
             let Ok(stat_reader) = pid_reader.stat.lock() else {
                 return false;

@@ -1,10 +1,12 @@
 use crate::Writer;
 use kinsight_common::{Config, ProcParserError, Result};
 use std::fmt::Debug;
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// Starts a writer thread which consumes pooled messages from an MPSC
 /// receiver.
@@ -17,6 +19,7 @@ use std::thread::JoinHandle;
 pub fn start_message_writer<T>(
     receiver: Receiver<Arc<RwLock<T>>>,
     config: &Config,
+    signaller: Arc<AtomicBool>,
 ) -> Result<JoinHandle<()>>
 where
     T: Debug + Send + Sync + 'static,
@@ -30,15 +33,24 @@ where
         .spawn(move || {
             // Receiver::iter blocks without consuming CPU and terminates when
             // every Sender for this channel has been dropped.
-            for message in receiver {
+            while !signaller.load(Ordering::Acquire) {
+                let message = match receiver.recv_timeout(Duration::from_millis(100)) {
+                    Ok(message) => message,
+
+                    Err(RecvTimeoutError::Timeout) => {
+                        continue;
+                    }
+
+                    Err(RecvTimeoutError::Disconnected) => {
+                        break;
+                    }
+                };
+
                 let guard = match message.read() {
                     Ok(guard) => guard,
 
                     Err(error) => {
-                        eprintln!(
-                            "[WRITER] Dropping message because its lock is \
-                             poisoned: {error}"
-                        );
+                        eprintln!("[WRITER] Dropping poisoned message: {error}");
                         continue;
                     }
                 };
@@ -47,14 +59,6 @@ where
                     eprintln!("[WRITER] Failed to write message: {error}");
                     break;
                 }
-
-                // The read guard is dropped here. The received Arc is dropped
-                // at the end of the iteration, returning this slot to the
-                // MessagePool when its strong count reaches one.
-            }
-
-            if let Err(error) = writer.flush() {
-                eprintln!("[WRITER] Failed to flush output: {error}");
             }
         })
         .map_err(|error| {

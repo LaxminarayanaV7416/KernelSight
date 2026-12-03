@@ -229,12 +229,18 @@ impl Cgroups {
     }
 
     pub fn add(&self, path: &str) -> bool {
+        let pinned = self.cgroups.pin();
+        if pinned.contains_key(path) {
+            return true;
+        }
         let reader = match CgroupReader::new(path) {
             Ok(reader) => reader,
-            Err(_) => return false,
+            Err(error) => {
+                eprintln!("[CGROUP] Failed to initialize {path}: {error}");
+                return false;
+            }
         };
-
-        self.cgroups.pin().insert(path.to_owned(), reader);
+        pinned.insert(path.to_owned(), reader);
         true
     }
 

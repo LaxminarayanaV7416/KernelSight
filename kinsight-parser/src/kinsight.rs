@@ -1,3 +1,4 @@
+use super::cgroupv2_parser::Cgroups;
 use super::pidfs_sensor::procfs_scrapper_sensor;
 use super::procfs_parser::procfs_metrics_collector;
 use super::procfs_pid_parser::PidsProcFS;
@@ -5,6 +6,8 @@ use kinsight_common::Config;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
 use kinsight_ebpf::netlink_events_loop;
+use kinsight_writer::CgroupActions;
+use kinsight_writer::CgroupMetrics;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use kinsight_writer::PIDActions;
@@ -25,6 +28,7 @@ fn pids_orchestrator(
     signaller: Arc<AtomicBool>,
     config: &LazyLock<Box<Config>>,
     receiver: Receiver<PIDActions>,
+    transmitter_cgroups: Sender<CgroupActions>,
     transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
 ) -> Result<Vec<JoinHandle<()>>> {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
@@ -40,7 +44,7 @@ fn pids_orchestrator(
                 match receiver.recv_timeout(Duration::from_secs(1)) {
                     Ok(data) => match data {
                         PIDActions::Add(pid) => {
-                            clone_pids.add(pid);
+                            clone_pids.add(pid, &transmitter_cgroups);
                         }
                         PIDActions::Update(pid) => {
                             clone_pids.update(pid);
@@ -77,6 +81,63 @@ fn pids_orchestrator(
     Ok(threads)
 }
 
+fn cgroups_orchestrator(
+    signaller: Arc<AtomicBool>,
+    config: &LazyLock<Box<Config>>,
+    receiver: Receiver<CgroupActions>,
+    transmitter: Sender<Arc<RwLock<CgroupMetrics>>>,
+) -> Result<Vec<JoinHandle<()>>> {
+    let mut threads: Vec<JoinHandle<()>> = Vec::new();
+    let global_heart_beat = config.polling_rate;
+    let message_pool: MessagePool<CgroupMetrics> = MessagePool::new(10);
+    let thread_builder = thread::Builder::new().name("CgroupsSensorThread".to_string());
+    let cgroups = Arc::new(Cgroups::new());
+    let sensor_signaller = Arc::clone(&signaller);
+    let cgroups_clone = Arc::clone(&cgroups);
+    let thread_sensor = thread_builder
+        .spawn(move || {
+            while !sensor_signaller.load(Ordering::Relaxed) {
+                match receiver.recv_timeout(Duration::from_secs(1)) {
+                    Ok(data) => match data {
+                        CgroupActions::Add(pid) => {
+                            cgroups_clone.add(&pid);
+                        }
+                        CgroupActions::Update(pid) => {
+                            cgroups_clone.remove(&pid);
+                            cgroups_clone.add(&pid);
+                        }
+                        CgroupActions::Remove(pid) => {
+                            cgroups_clone.remove(&pid);
+                        }
+                    },
+                    Err(RecvTimeoutError::Timeout) => {
+                        // Normal: no message arrived during this interval.
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|error| {
+            ProcParserError::ThreadSpawningError(format!("CgroupsSensorThread failed: {error}"))
+        })?;
+    threads.push(thread_sensor);
+    let thread_builder = thread::Builder::new().name("CgroupsWriterThread".to_string());
+    let thread_writer = thread_builder
+        .spawn(move || {
+            while !signaller.load(Ordering::Relaxed) {
+                cgroups.broadcast_metrics(&message_pool, &transmitter);
+                thread::sleep(Duration::from_millis(global_heart_beat));
+            }
+        })
+        .map_err(|error| {
+            ProcParserError::ThreadSpawningError(format!("CgroupsWriterThread failed: {error}"))
+        })?;
+    threads.push(thread_writer);
+    Ok(threads)
+}
+
 pub fn kinsight_initializer(
     signaller: Arc<AtomicBool>,
     config: &LazyLock<Box<Config>>,
@@ -85,12 +146,26 @@ pub fn kinsight_initializer(
     // these root scrapper have /proc/stat, /proc/meminfo, ....
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
 
-    //TODO I need to send the transmitter such that it can transmit
-    // the mesages to the writer
-    let (transmitter_system_wide, receiver_system_wide) =
-        initiate_mpsc_channel::<SystemWideMetrics>();
-    let writer_thread_system_wide = start_message_writer(receiver_system_wide, config)?;
-    threads.push(writer_thread_system_wide);
+    // define all the thread channels here
+    let (transmitter_system_wide, receiver_system_wide): (
+        Sender<Arc<RwLock<SystemWideMetrics>>>,
+        Receiver<Arc<RwLock<SystemWideMetrics>>>,
+    ) = initiate_mpsc_channel::<SystemWideMetrics>();
+    let (transmitter_pids, receiver_pids): (Sender<PIDActions>, Receiver<PIDActions>) =
+        initiate_generic_mpsc_channel::<PIDActions>();
+    let (transmitter_cgroups, receiver_cgroups): (Sender<CgroupActions>, Receiver<CgroupActions>) =
+        initiate_generic_mpsc_channel::<CgroupActions>();
+    let (transmit_cpu_pids_writer, reciever_cpu_pids_writer): (
+        Sender<Arc<RwLock<CpuPIDMetrics>>>,
+        Receiver<Arc<RwLock<CpuPIDMetrics>>>,
+    ) = initiate_mpsc_channel::<CpuPIDMetrics>();
+    let (transmit_cgroup_writer, reciever_cgroup_writer): (
+        Sender<Arc<RwLock<CgroupMetrics>>>,
+        Receiver<Arc<RwLock<CgroupMetrics>>>,
+    ) = initiate_mpsc_channel::<CgroupMetrics>();
+
+    let writer_thread_system_wide =
+        start_message_writer(receiver_system_wide, config, Arc::clone(&signaller))?;
 
     // system wide metrics collector will broadcast messges from the collector
     let root_thread = procfs_metrics_collector(
@@ -101,8 +176,6 @@ pub fn kinsight_initializer(
     threads.push(root_thread);
 
     // now start the sensor, before that create a MPSC channel and pass that to send events
-    let (transmitter_pids, receiver_pids): (Sender<PIDActions>, Receiver<PIDActions>) =
-        initiate_generic_mpsc_channel::<PIDActions>();
     match netlink_events_loop(Arc::clone(&signaller), &transmitter_pids.clone()) {
         Ok(netlink_thread) => {
             println!("Netlink Events are enabled.");
@@ -119,21 +192,30 @@ pub fn kinsight_initializer(
     )?;
     threads.push(sensors_thread);
 
-    // PIDs orchestrator
-    let (transmit_cpu_pids_writer, reciever_cpu_pids_writer): (
-        Sender<Arc<RwLock<CpuPIDMetrics>>>,
-        Receiver<Arc<RwLock<CpuPIDMetrics>>>,
-    ) = initiate_mpsc_channel::<CpuPIDMetrics>();
     // pids writer thread
-    let pid_writer_thread = start_message_writer(reciever_cpu_pids_writer, config)?;
-    threads.push(pid_writer_thread);
+    let pid_writer_thread =
+        start_message_writer(reciever_cpu_pids_writer, config, Arc::clone(&signaller))?;
 
     let pid_threads = pids_orchestrator(
         Arc::clone(&signaller),
         &config,
         receiver_pids,
+        transmitter_cgroups,
         transmit_cpu_pids_writer,
     )?;
     threads.extend(pid_threads);
+
+    // cgroups writer thread
+    let cgroup_writer_thread =
+        start_message_writer(reciever_cgroup_writer, config, Arc::clone(&signaller))?;
+
+    let cgroups_threads = cgroups_orchestrator(
+        Arc::clone(&signaller),
+        &config,
+        receiver_cgroups,
+        transmit_cgroup_writer,
+    )?;
+    threads.extend(cgroups_threads);
+
     Ok(threads)
 }
