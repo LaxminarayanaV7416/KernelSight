@@ -1,4 +1,4 @@
-use super::super::kinsight_utils::{KinsightHashBuild, PROCFS_PIDS_PARSER_THREAD_NAME};
+use super::kinsight_utils::{KinsightHashBuild, PROCFS_PIDS_PARSER_THREAD_NAME};
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
 use kinsight_common::procfs_constants::PROC_FS_ROOT_PATH;

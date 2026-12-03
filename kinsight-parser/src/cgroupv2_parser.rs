@@ -1,14 +1,14 @@
 use super::kinsight_utils::KinsightHashBuild;
-use kinsight_cgroup_v2::CgroupFSV2CPUStatReader;
-use kinsight_cgroup_v2::CgroupFSV2CgroupEventReader;
-use kinsight_cgroup_v2::CgroupFSV2CgroupProcsReader;
-use kinsight_cgroup_v2::CgroupFSV2MemoryCurrentReader;
-use kinsight_cgroup_v2::CgroupFSV2MemoryEventReader;
-use kinsight_cgroup_v2::CgroupFSV2MemoryPeakReader;
-use kinsight_cgroup_v2::CgroupFSV2MemoryStatReader;
-use kinsight_cgroup_v2::CgroupFSV2PidsCurrentReader;
-use kinsight_cgroup_v2::CgroupFSV2PidsEventReader;
-use kinsight_cgroup_v2::CgroupFSV2PidsPeakReader;
+use kinsight_cgroups_v2::CgroupFSV2CPUStatReader;
+use kinsight_cgroups_v2::CgroupFSV2CgroupEventReader;
+use kinsight_cgroups_v2::CgroupFSV2CgroupProcsReader;
+use kinsight_cgroups_v2::CgroupFSV2MemoryCurrentReader;
+use kinsight_cgroups_v2::CgroupFSV2MemoryEventReader;
+use kinsight_cgroups_v2::CgroupFSV2MemoryPeakReader;
+use kinsight_cgroups_v2::CgroupFSV2MemoryStatReader;
+use kinsight_cgroups_v2::CgroupFSV2PidsCurrentReader;
+use kinsight_cgroups_v2::CgroupFSV2PidsEventReader;
+use kinsight_cgroups_v2::CgroupFSV2PidsPeakReader;
 use kinsight_common::KinsightDataParserTrait;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
@@ -137,7 +137,7 @@ pub struct CgroupReader {
     pub pids_current: Mutex<CgroupFSV2PidsCurrentReader>,
     pub pids_event: Mutex<CgroupFSV2PidsEventReader>,
     pub pids_peak: Mutex<CgroupFSV2PidsPeakReader>,
-    pub cgroup_procs: Mutex<Vec<u64>>,
+    pub cgroup_procs: Mutex<CgroupFSV2CgroupProcsReader>,
 
     // Add when implemented:
     // pub io_stat: Mutex<CgroupFSV2IoStatReader>,

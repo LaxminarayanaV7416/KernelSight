@@ -1,9 +1,9 @@
 mod cgroupv2_parser;
 mod kinsight;
 mod kinsight_utils;
+mod pidfs_sensor;
 mod procfs_parser;
 mod procfs_pid_parser;
-mod sensors;
 mod utils;
 
 pub use kinsight::kinsight_initializer;

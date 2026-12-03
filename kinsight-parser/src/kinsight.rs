@@ -1,19 +1,21 @@
+use super::pidfs_sensor::procfs_scrapper_sensor;
 use super::procfs_parser::procfs_metrics_collector;
 use super::procfs_pid_parser::PidsProcFS;
-use super::sensors::procfs_scrapper_sensor;
 use kinsight_common::Config;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
-use kinsight_writer::initiate_generic_mpsc_channel;
-use kinsight_writer::initiate_mpsc_channel;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use kinsight_writer::PIDActions;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use kinsight_writer::SystemWideMetrics;
+use kinsight_writer::initiate_generic_mpsc_channel;
+use kinsight_writer::initiate_mpsc_channel;
+use kinsight_writer::start_message_writer;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -75,13 +77,23 @@ pub fn kinsight_initializer(
     signaller: Arc<AtomicBool>,
     config: &LazyLock<Box<Config>>,
 ) -> Result<Vec<JoinHandle<()>>> {
-    //TODO I need to send the transmitter such that it can transmit
-    // the mesages to the writer
-
     // load the root scrapper, it doesnt need any of the events
     // these root scrapper have /proc/stat, /proc/meminfo, ....
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
-    let root_thread = procfs_metrics_collector(Arc::clone(&signaller))?;
+
+    //TODO I need to send the transmitter such that it can transmit
+    // the mesages to the writer
+    let (transmitter_system_wide, receiver_system_wide) =
+        initiate_mpsc_channel::<SystemWideMetrics>();
+    let writer_thread_system_wide = start_message_writer(receiver_system_wide, config)?;
+    threads.push(writer_thread_system_wide);
+
+    // system wide metrics collector will broadcast messges from the collector
+    let root_thread = procfs_metrics_collector(
+        Arc::clone(&signaller),
+        transmitter_system_wide.clone(),
+        config.message_pool,
+    )?;
     threads.push(root_thread);
 
     // now start the sensor, before that create a MPSC channel and pass that to send events
@@ -99,6 +111,10 @@ pub fn kinsight_initializer(
         Sender<Arc<RwLock<CpuPIDMetrics>>>,
         Receiver<Arc<RwLock<CpuPIDMetrics>>>,
     ) = initiate_mpsc_channel::<CpuPIDMetrics>();
+    // pids writer thread
+    let pid_writer_thread = start_message_writer(reciever_cpu_pids_writer, config)?;
+    threads.push(pid_writer_thread);
+
     let pid_threads = pids_orchestrator(
         Arc::clone(&signaller),
         &config,

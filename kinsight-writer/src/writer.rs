@@ -1,16 +1,9 @@
+use kinsight_common::WriterType;
 use kinsight_common::{ProcParserError, Result};
 use std::fmt::Debug;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
-
-/// Selects the output destination.
-#[derive(Debug, Clone)]
-pub enum WriterType {
-    Tui,
-    ConsoleLog,
-    WriteToFile(PathBuf),
-}
+use std::path::Path;
 
 /// Common interface implemented by each concrete writer backend.
 pub trait KinsightWriter<T>
@@ -110,7 +103,7 @@ impl Writer {
         let backend = match writer_type {
             WriterType::Tui => WriterBackend::Tui(TuiWriter),
             WriterType::ConsoleLog => WriterBackend::Console(ConsoleLogWriter),
-            WriterType::WriteToFile(path) => WriterBackend::File(WriteToFileWriter::new(path)?),
+            WriterType::WriteToFile { path } => WriterBackend::File(WriteToFileWriter::new(path)?),
         };
 
         Ok(Self { backend })

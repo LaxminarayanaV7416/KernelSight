@@ -1,1 +1,10 @@
-polling_rate = 1000 # milliseconds
+polling_rate = 1000
+message_pool = 10
+# For Tui or ConsoleLog:
+[writer_type]
+writer_type = "consolelog" # or "consolelog"
+
+# OR for WriteToFile:
+# [writer_type]
+# writer_type = "writetofile"
+# path = "/var/log/app.log"
