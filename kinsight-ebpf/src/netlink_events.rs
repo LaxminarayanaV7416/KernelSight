@@ -1,6 +1,7 @@
-use super::utils::{align4, read_u16, read_u32, read_u64, write_u16, write_u32};
+use super::utils::{align4, read_u16, read_u32, write_u16, write_u32};
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
+use kinsight_writer::PIDActions;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use rustix::net::{
@@ -9,6 +10,7 @@ use rustix::net::{
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::thread;
 use std::thread::JoinHandle;
 
@@ -54,7 +56,7 @@ fn create_socket() -> Result<OwnedFd> {
 // Subscribe to kernel process events
 // ============================================================
 
-fn subscribe(socket: &OwnedFd) -> Result<()> {
+fn subscribe(socket: &OwnedFd) -> bool {
     // nlmsghdr = 16 bytes
     // cn_msg   = 20 bytes
     // proc_input = 8 bytes
@@ -83,26 +85,28 @@ fn subscribe(socket: &OwnedFd) -> Result<()> {
 
     // Destination port ID = 0 means kernel.
     let kernel_addr = SocketAddrNetlink::new(0, 0);
-    net::sendto(socket, &message, SendFlags::empty(), &kernel_addr).map_err(|_| {
+    match net::sendto(socket, &message, SendFlags::empty(), &kernel_addr).map_err(|_| {
         ProcParserError::NetLinkError(
             "Netlink Socket subscrption Message sending error".to_string(),
         )
-    })?;
-    Ok(())
+    }) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
 }
 
 // ============================================================
 // Process individual kernel events
 // ============================================================
 
-fn process_event(event: &[u8]) {
+fn process_event(event: &[u8], transmitter: &Sender<PIDActions>) {
     if event.len() < PROC_EVENT_HDR_LEN {
         return;
     }
 
     let event_type = read_u32(event, 0);
-    let cpu = read_u32(event, 4);
-    let timestamp_ns = read_u64(event, 8);
+    // let cpu = read_u32(event, 4);
+    // let timestamp_ns = read_u64(event, 8);
 
     match event_type {
         PROC_EVENT_NONE if event.len() >= 20 => {
@@ -111,59 +115,33 @@ fn process_event(event: &[u8]) {
             if error != 0 {
                 let err_no = Errno::from_raw_os_error(error as i32);
                 println!("Event Match Error Number: {}", err_no);
+            } else {
+                println!("[NETLINK] Subscription acknowledged");
             }
-            println!("[NETLINK] Subscription acknowledged");
         }
 
         PROC_EVENT_FORK if event.len() >= 32 => {
-            let parent_pid = read_u32(event, 16);
-            let parent_tgid = read_u32(event, 20);
-
             let child_pid = read_u32(event, 24);
             let child_tgid = read_u32(event, 28);
 
             if child_pid == child_tgid {
-                println!(
-                    "[PROCESS CREATED] PID={} PPID={} CPU={} TS={}",
-                    child_pid, parent_tgid, cpu, timestamp_ns,
-                );
-            } else {
-                println!(
-                    "[THREAD CREATED] TID={} TGID={} ParentTID={}",
-                    child_pid, child_tgid, parent_pid,
-                );
+                let add_msg = PIDActions::Add(child_pid as u64);
+                transmitter.send(add_msg).unwrap();
             }
         }
-
         PROC_EVENT_EXEC if event.len() >= 24 => {
             let pid = read_u32(event, 16);
-            let tgid = read_u32(event, 20);
-
-            println!(
-                "[PROCESS EXEC] PID={} TGID={} CPU={} TS={}",
-                pid, tgid, cpu, timestamp_ns,
-            );
+            let add_msg = PIDActions::Update(pid as u64);
+            transmitter.send(add_msg).unwrap();
         }
 
         PROC_EVENT_EXIT if event.len() >= 40 => {
             let pid = read_u32(event, 16);
             let tgid = read_u32(event, 20);
-            let exit_code = read_u32(event, 24);
-            let exit_signal = read_u32(event, 28);
-            let parent_pid = read_u32(event, 32);
-            let parent_tgid = read_u32(event, 36);
 
             if pid == tgid {
-                println!(
-                    "[LEADER EXITED] PID={} PPID={} Code={} Signal={} CPU={} TS={}",
-                    tgid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
-                );
-            } else {
-                println!(
-                    "[THREAD EXITED] TID={} TGID={} ParentTID={} ParentTGID={} \
-                     Code={} Signal={} CPU={} TS={}",
-                    pid, tgid, parent_pid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
-                );
+                let remove_msg = PIDActions::Remove(tgid as u64);
+                transmitter.send(remove_msg).unwrap();
             }
         }
 
@@ -171,22 +149,10 @@ fn process_event(event: &[u8]) {
             // PROC_EVENT_NONZERO_EXIT uses struct exit_proc_event.
             let pid = read_u32(event, 16);
             let tgid = read_u32(event, 20);
-            let exit_code = read_u32(event, 24);
-            let exit_signal = read_u32(event, 28);
-            let parent_pid = read_u32(event, 32);
-            let parent_tgid = read_u32(event, 36);
 
             if pid == tgid {
-                println!(
-                    "[PROCESS NONZERO EXIT] PID={} PPID={} Code={} Signal={} CPU={} TS={}",
-                    tgid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
-                );
-            } else {
-                println!(
-                    "[THREAD NONZERO EXIT] TID={} TGID={} ParentTID={} ParentTGID={} \
-                     Code={} Signal={} CPU={} TS={}",
-                    pid, tgid, parent_pid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
-                );
+                let remove_msg = PIDActions::Remove(tgid as u64);
+                transmitter.send(remove_msg).unwrap();
             }
         }
 
@@ -194,29 +160,17 @@ fn process_event(event: &[u8]) {
             // PROC_EVENT_COREDUMP uses struct coredump_proc_event.
             let pid = read_u32(event, 16);
             let tgid = read_u32(event, 20);
-            let parent_pid = read_u32(event, 24);
-            let parent_tgid = read_u32(event, 28);
 
             if pid == tgid {
-                println!(
-                    "[PROCESS COREDUMP] PID={} PPID={} CPU={} TS={}",
-                    tgid, parent_tgid, cpu, timestamp_ns,
-                );
-            } else {
-                println!(
-                    "[THREAD COREDUMP] TID={} TGID={} ParentTID={} ParentTGID={} \
-                     CPU={} TS={}",
-                    pid, tgid, parent_pid, parent_tgid, cpu, timestamp_ns,
-                );
+                let remove_msg = PIDActions::Remove(tgid as u64);
+                transmitter.send(remove_msg).unwrap();
             }
         }
-
-        // PROC_COREDUMP_EXIT if event.len() >=
         _ => {}
     }
 }
 
-fn parse_messages(buffer: &[u8]) {
+fn parse_messages(buffer: &[u8], transmitter: &Sender<PIDActions>) {
     let mut offset = 0;
     while offset + NLMSG_HDR_LEN <= buffer.len() {
         let message_len = read_u32(buffer, offset) as usize;
@@ -244,7 +198,7 @@ fn parse_messages(buffer: &[u8]) {
             if idx == CN_IDX_PROC && val == CN_VAL_PROC && CNMSG_HDR_LEN + data_len <= payload.len()
             {
                 let event = &payload[CNMSG_HDR_LEN..CNMSG_HDR_LEN + data_len];
-                process_event(event);
+                process_event(event, &transmitter);
             }
         }
         // NLMSG_ALIGN: align to the next 4-byte boundary.
@@ -252,39 +206,49 @@ fn parse_messages(buffer: &[u8]) {
     }
 }
 
-pub fn netlink_events_loop(signaller: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
+pub fn netlink_events_loop(
+    signaller: Arc<AtomicBool>,
+    transmitter: &Sender<PIDActions>,
+) -> Result<JoinHandle<()>> {
     let thread_builder = thread::Builder::new().name("NetLinkEventsThread".to_string());
     let socket = create_socket()?;
-    subscribe(&socket)?;
-    // Single allocation, reused for every receive.
-    let mut buffer = [0u8; 65536];
+    // subscription is sucessful then only you go ahead
+    let subscirption_response = subscribe(&socket);
 
-    println!("Listening for Linux process events...");
-    let thread_handle = thread_builder
-        .spawn(move || {
-            while !signaller.load(Ordering::Relaxed) {
-                match net::recv(&socket, &mut buffer[..], RecvFlags::TRUNC) {
-                    Ok((copied, received)) => {
-                        if received > copied {
-                            eprintln!("Netlink datagram truncated");
+    if subscirption_response {
+        // Single allocation, reused for every receive.
+        let mut buffer = [0u8; 65536];
+        let transmitter_clone = transmitter.clone();
+        let thread_handle = thread_builder
+            .spawn(move || {
+                while !signaller.load(Ordering::Relaxed) {
+                    match net::recv(&socket, &mut buffer[..], RecvFlags::TRUNC) {
+                        Ok((copied, received)) => {
+                            if received > copied {
+                                // eprintln!("Netlink datagram truncated");
+                                continue;
+                            }
+                            parse_messages(&buffer[..copied], &transmitter_clone);
+                        }
+                        Err(Errno::INTR) => continue,
+                        Err(Errno::NOBUFS) => {
+                            // eprintln!("Netlink event loss detected");
                             continue;
                         }
-                        parse_messages(&buffer[..copied]);
-                    }
-                    Err(Errno::INTR) => continue,
-                    Err(Errno::NOBUFS) => {
-                        eprintln!("Netlink event loss detected");
-                        continue;
-                    }
-                    Err(error) => {
-                        eprintln!("Netlink receive failed: {error}");
-                        break;
+                        Err(_) => {
+                            // eprintln!("Netlink receive failed: {error}");
+                            break;
+                        }
                     }
                 }
-            }
-        })
-        .map_err(|error| {
-            ProcParserError::ThreadSpawningError(format!("NetLinkEventsThread failed: {error}"))
-        })?;
-    Ok(thread_handle)
+            })
+            .map_err(|error| {
+                ProcParserError::ThreadSpawningError(format!("NetLinkEventsThread failed: {error}"))
+            })?;
+        Ok(thread_handle)
+    } else {
+        Err(ProcParserError::NetLinkError(
+            "truncated Netlink Event Subscription error message".to_string(),
+        ))
+    }
 }

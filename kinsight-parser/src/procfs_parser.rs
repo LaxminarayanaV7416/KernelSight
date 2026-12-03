@@ -20,7 +20,6 @@ use kinsight_writer::MessagePool;
 use kinsight_writer::NetworkMetrics;
 use kinsight_writer::SystemWideMetrics;
 use std::cell::RefCell;
-use std::mem::swap;
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};

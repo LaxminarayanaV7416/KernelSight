@@ -124,6 +124,7 @@ name = "kinsight-ebpf"
 version = "0.1.0"
 dependencies = [
  "kinsight-common",
+ "kinsight-writer",
  "rustix",
 ]
 
@@ -141,6 +142,7 @@ version = "0.1.0"
 dependencies = [
  "kinsight-cgroups-v2",
  "kinsight-common",
+ "kinsight-ebpf",
  "kinsight-proc-parser",
  "kinsight-proc-pid-parser",
  "kinsight-writer",

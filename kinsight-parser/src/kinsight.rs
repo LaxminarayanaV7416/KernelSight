@@ -4,6 +4,7 @@ use super::procfs_pid_parser::PidsProcFS;
 use kinsight_common::Config;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
+use kinsight_ebpf::netlink_events_loop;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use kinsight_writer::PIDActions;
@@ -40,6 +41,9 @@ fn pids_orchestrator(
                     Ok(data) => match data {
                         PIDActions::Add(pid) => {
                             clone_pids.add(pid);
+                        }
+                        PIDActions::Update(pid) => {
+                            clone_pids.update(pid);
                         }
                         PIDActions::Remove(pid) => {
                             clone_pids.remove(pid);
@@ -99,6 +103,15 @@ pub fn kinsight_initializer(
     // now start the sensor, before that create a MPSC channel and pass that to send events
     let (transmitter_pids, receiver_pids): (Sender<PIDActions>, Receiver<PIDActions>) =
         initiate_generic_mpsc_channel::<PIDActions>();
+    match netlink_events_loop(Arc::clone(&signaller), &transmitter_pids.clone()) {
+        Ok(netlink_thread) => {
+            println!("Netlink Events are enabled.");
+            threads.push(netlink_thread);
+        }
+        Err(_) => println!(
+            "NetLink events are disabled, we will only use the proc scans for any PID creation or destroyer events"
+        ),
+    };
     let sensors_thread = procfs_scrapper_sensor(
         transmitter_pids.clone(),
         config.polling_rate,

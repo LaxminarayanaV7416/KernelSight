@@ -14,6 +14,7 @@ use kinsight_proc_pid_parser::parse_procfs_pid_comm;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use papaya::HashMap;
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -25,9 +26,9 @@ pub struct PidReaders {
     stat: Mutex<ProcFSPIDStatReader>,
     status: Mutex<ProcFSPIDStatusReader>,
     schedstat: Mutex<ProcFSPIDSchedStatReader>,
-    cmdline: String,
-    comm: String,
-    cgroup: String,
+    cmdline: Mutex<String>,
+    comm: Mutex<String>,
+    cgroup: Mutex<String>,
     previous_timestamp: Mutex<f64>,
 }
 
@@ -45,12 +46,30 @@ impl PidReaders {
             stat: stat_reader,
             status: status_reader,
             schedstat: schedstat_reader,
-            cmdline: parse_procfs_pid_cmdline(pid)?,
-            comm: parse_procfs_pid_comm(pid)?,
-            cgroup: parse_procfs_pid_cgroup(pid)?,
+            cmdline: Mutex::new(parse_procfs_pid_cmdline(pid)?),
+            comm: Mutex::new(parse_procfs_pid_comm(pid)?),
+            cgroup: Mutex::new(parse_procfs_pid_cgroup(pid)?),
             previous_timestamp: Mutex::new(monotonic()),
         })
     }
+}
+
+fn update_static_files(value: &PidReaders, pid: u64) -> bool {
+    // Perform file I/O before taking the write lock. This prevents metric
+    // gathering from being blocked while procfs files are being read.
+    let Ok(mut cmdline) = value.cmdline.lock() else {
+        return false;
+    };
+    let Ok(mut comm) = value.comm.lock() else {
+        return false;
+    };
+    let Ok(mut cgroup) = value.cgroup.lock() else {
+        return false;
+    };
+    *cmdline = parse_procfs_pid_cmdline(pid).unwrap_or(cmdline.clone());
+    *comm = parse_procfs_pid_comm(pid).unwrap_or(comm.clone());
+    *cgroup = parse_procfs_pid_cgroup(pid).unwrap_or(cgroup.clone());
+    true
 }
 
 // the below struct doesnt give any reference back
@@ -86,6 +105,16 @@ impl PidsProcFS {
             Some(_) => true,
             None => false,
         }
+    }
+
+    pub fn update(&self, pid: u64) -> bool {
+        let pinned = self.pids.pin();
+
+        let Some(pid_reader) = pinned.get(&pid) else {
+            return false;
+        };
+
+        update_static_files(pid_reader, pid)
     }
 
     pub fn broadcast_metrics(
@@ -159,12 +188,29 @@ impl PidsProcFS {
         };
         message.time = current_time;
         message.time_delta = (current_time - previous_time).max(0.0);
-        message.cgroup.clear();
-        message.cgroup.push_str(&pid_reader.cgroup);
-        message.comm.clear();
-        message.comm.push_str(&pid_reader.comm);
-        message.cmdline.clear();
-        message.cmdline.push_str(&pid_reader.cmdline);
+        {
+            let Ok(cgroup) = pid_reader.cgroup.lock() else {
+                return false;
+            };
+
+            message.cgroup.clear();
+            message.cgroup.push_str(&cgroup);
+        }
+        {
+            let Ok(comm) = pid_reader.comm.lock() else {
+                return false;
+            };
+            message.comm.clear();
+            message.comm.push_str(&comm);
+        }
+
+        {
+            let Ok(cmdline) = pid_reader.cmdline.lock() else {
+                return false;
+            };
+            message.cmdline.clear();
+            message.cmdline.push_str(&cmdline);
+        }
 
         {
             let Ok(stat_reader) = pid_reader.stat.lock() else {

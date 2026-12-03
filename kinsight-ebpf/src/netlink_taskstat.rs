@@ -54,6 +54,7 @@ const NLA_TYPE_MASK: u16 = 0x3fff;
 // This flag identifies the last task exiting a thread group.
 const AGROUP: u8 = 0x20;
 
+#[derive(Debug)]
 struct NetlinkMessage<'a> {
     kind: u16,
     sequence: u32,
@@ -476,6 +477,42 @@ fn process_taskstats_message(payload: &[u8]) {
     }
 }
 
+fn wait_for_registration_ack(socket: &OwnedFd, family_id: u16) -> Result<()> {
+    const REGISTRATION_SEQUENCE: u32 = 2;
+
+    let mut buffer = [0u8; 65536];
+
+    loop {
+        let len = receive(socket, &mut buffer).map_err(|error| {
+            ProcParserError::NetLinkError(format!(
+                "failed to receive TASKSTATS registration response: \
+                 {error}"
+            ))
+        })?;
+
+        for message in Messages::new(&buffer[..len]) {
+            if message.sequence != REGISTRATION_SEQUENCE {
+                // A TASKSTATS event can theoretically arrive alongside the
+                // acknowledgement. Process it rather than dropping it.
+                if message.kind == family_id {
+                    process_taskstats_message(message.payload);
+                }
+
+                continue;
+            }
+
+            if message.kind != NLMSG_ERROR {
+                continue;
+            }
+
+            check_netlink_error(message.payload)?;
+
+            println!("[TASKSTATS] Registration acknowledged");
+            return Ok(());
+        }
+    }
+}
+
 pub struct TaskStatsListener {
     socket: OwnedFd,
     family_id: u16,
@@ -502,6 +539,7 @@ impl TaskStatsListener {
         let mut cpu_list = cpu_mask.into_bytes();
         cpu_list.push(0);
         register_exit_events(&socket, family_id, &cpu_list)?;
+        wait_for_registration_ack(&socket, family_id)?;
         println!("[TASKSTATS] Family ID: {}", family_id,);
         println!("[TASKSTATS] Registering CPUs: {}", *CPU_CORES,);
 
@@ -605,21 +643,36 @@ impl TaskStatsListener {
                         ));
                     }
 
-                    check_netlink_error(message.payload)?;
+                    if let Err(error) = check_netlink_error(message.payload) {
+                        let operation = match message.sequence {
+                            1 => "TASKSTATS family resolution",
+                            2 => "TASKSTATS CPU-mask registration",
+                            3 => "TASKSTATS CPU-mask deregistration",
+                            _ => "unknown TASKSTATS request",
+                        };
+
+                        return Err(ProcParserError::NetLinkError(format!(
+                            "{operation} failed: {error}"
+                        )));
+                    }
 
                     if message.sequence == 2 {
                         println!("[TASKSTATS] Registration acknowledged");
                     }
                 }
+
                 NLMSG_OVERRUN => {
                     eprintln!("[TASKSTATS] Netlink overrun");
                 }
+
                 kind if kind == family_id => {
                     process_taskstats_message(message.payload);
                 }
+
                 _ => {}
             }
         }
+
         Ok(())
     }
 }
