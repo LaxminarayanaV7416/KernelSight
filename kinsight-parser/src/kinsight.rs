@@ -166,6 +166,7 @@ pub fn kinsight_initializer(
 
     let writer_thread_system_wide =
         start_message_writer(receiver_system_wide, config, Arc::clone(&signaller))?;
+    threads.push(writer_thread_system_wide);
 
     // system wide metrics collector will broadcast messges from the collector
     let root_thread = procfs_metrics_collector(
@@ -195,6 +196,7 @@ pub fn kinsight_initializer(
     // pids writer thread
     let pid_writer_thread =
         start_message_writer(reciever_cpu_pids_writer, config, Arc::clone(&signaller))?;
+    threads.push(pid_writer_thread);
 
     let pid_threads = pids_orchestrator(
         Arc::clone(&signaller),
@@ -208,6 +210,7 @@ pub fn kinsight_initializer(
     // cgroups writer thread
     let cgroup_writer_thread =
         start_message_writer(reciever_cgroup_writer, config, Arc::clone(&signaller))?;
+    threads.push(cgroup_writer_thread);
 
     let cgroups_threads = cgroups_orchestrator(
         Arc::clone(&signaller),

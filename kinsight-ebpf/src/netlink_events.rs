@@ -2,12 +2,14 @@ use super::utils::{align4, read_u16, read_u32, write_u16, write_u32};
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
 use kinsight_writer::PIDActions;
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use rustix::net::{
     self, AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType,
     netlink::{self, SocketAddrNetlink},
 };
+use rustix::time::Timespec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -221,22 +223,45 @@ pub fn netlink_events_loop(
         let transmitter_clone = transmitter.clone();
         let thread_handle = thread_builder
             .spawn(move || {
+                let timeout = Timespec {
+                    tv_sec: 0,
+                    tv_nsec: 100_000_000,
+                };
+                let mut fds = [PollFd::new(&socket, PollFlags::IN)];
+
                 while !signaller.load(Ordering::Relaxed) {
-                    match net::recv(&socket, &mut buffer[..], RecvFlags::TRUNC) {
-                        Ok((copied, received)) => {
-                            if received > copied {
-                                // eprintln!("Netlink datagram truncated");
-                                continue;
-                            }
+                    match poll(&mut fds, Some(&timeout)) {
+                        Ok(0) | Err(Errno::INTR) => continue,
+                        Ok(_) => {}
+                        Err(error) => {
+                            eprintln!("[NETLINK] poll failed: {error}");
+                            break;
+                        }
+                    }
+
+                    if signaller.load(Ordering::Relaxed) {
+                        break;
+                    }
+
+                    let events = fds[0].revents();
+                    if events.intersects(PollFlags::HUP | PollFlags::NVAL) {
+                        break;
+                    }
+                    if !events.intersects(PollFlags::IN | PollFlags::ERR) {
+                        continue;
+                    }
+
+                    match net::recv(
+                        &socket,
+                        &mut buffer[..],
+                        RecvFlags::TRUNC | RecvFlags::DONTWAIT,
+                    ) {
+                        Ok((copied, received)) if received <= copied => {
                             parse_messages(&buffer[..copied], &transmitter_clone);
                         }
-                        Err(Errno::INTR) => continue,
-                        Err(Errno::NOBUFS) => {
-                            // eprintln!("Netlink event loss detected");
-                            continue;
-                        }
-                        Err(_) => {
-                            // eprintln!("Netlink receive failed: {error}");
+                        Ok(_) | Err(Errno::AGAIN | Errno::INTR | Errno::NOBUFS) => continue,
+                        Err(error) => {
+                            eprintln!("[NETLINK] receive failed: {error}");
                             break;
                         }
                     }

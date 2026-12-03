@@ -154,7 +154,7 @@ pub struct CgroupMetrics {
     pub nr_periods_per_sec: f64,
     pub nr_throttled_per_sec: f64,
     pub throttled_pct: f64,
-    pub tids_current: u64,
+    // pub tids_current: u64,
 
     // pressure metrics
     pub cpu_some_pct: f64,

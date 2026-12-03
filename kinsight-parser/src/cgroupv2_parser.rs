@@ -1,14 +1,5 @@
 use super::kinsight_utils::KinsightHashBuild;
 use kinsight_cgroups_v2::CgroupFSV2CPUStatReader;
-use kinsight_cgroups_v2::CgroupFSV2CgroupEventReader;
-use kinsight_cgroups_v2::CgroupFSV2CgroupProcsReader;
-use kinsight_cgroups_v2::CgroupFSV2MemoryCurrentReader;
-use kinsight_cgroups_v2::CgroupFSV2MemoryEventReader;
-use kinsight_cgroups_v2::CgroupFSV2MemoryPeakReader;
-use kinsight_cgroups_v2::CgroupFSV2MemoryStatReader;
-use kinsight_cgroups_v2::CgroupFSV2PidsCurrentReader;
-use kinsight_cgroups_v2::CgroupFSV2PidsEventReader;
-use kinsight_cgroups_v2::CgroupFSV2PidsPeakReader;
 use kinsight_common::KinsightDataParserTrait;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
@@ -125,19 +116,11 @@ pub struct CgroupStaticProperties {
 
 pub struct CgroupReader {
     // Continuously sampled readers.
-    pub cgroup_events: Mutex<CgroupFSV2CgroupEventReader>,
     pub cpu_pressure: Mutex<ProcProcessGeneralReader>,
     pub cpu_stat: Mutex<CgroupFSV2CPUStatReader>,
     pub io_pressure: Mutex<ProcProcessGeneralReader>,
-    pub memory_current: Mutex<CgroupFSV2MemoryCurrentReader>,
-    pub memory_events: Mutex<CgroupFSV2MemoryEventReader>,
     pub memory_pressure: Mutex<ProcProcessGeneralReader>,
-    pub memory_peak: Mutex<CgroupFSV2MemoryPeakReader>,
-    pub memory_stat: Mutex<CgroupFSV2MemoryStatReader>,
-    pub pids_current: Mutex<CgroupFSV2PidsCurrentReader>,
-    pub pids_event: Mutex<CgroupFSV2PidsEventReader>,
-    pub pids_peak: Mutex<CgroupFSV2PidsPeakReader>,
-    pub cgroup_procs: Mutex<CgroupFSV2CgroupProcsReader>,
+    // pub pids_current: Mutex<CgroupFSV2PidsCurrentReader>,
 
     // Add when implemented:
     // pub io_stat: Mutex<CgroupFSV2IoStatReader>,
@@ -154,37 +137,14 @@ pub struct CgroupReader {
 impl CgroupReader {
     pub fn new(path: &str) -> Result<Self> {
         let base_path = Path::new(CGROUP_V2_MOUNT_PATH).join(path);
+        println!("{:?}", base_path);
 
         let cpu_stat = Mutex::new(CgroupFSV2CPUStatReader::new(
             &base_path.join(CGROUP_CPU_STAT_FILE_SLUG),
         )?);
-        let cgroup_events = Mutex::new(CgroupFSV2CgroupEventReader::new(
-            &base_path.join(CGROUP_EVENTS_FILE_SLUG),
-        )?);
-        let cgroup_procs = Mutex::new(CgroupFSV2CgroupProcsReader::new(
-            &base_path.join(CGROUP_PROCS_FILE_SLUG),
-        )?);
-        let memory_current = Mutex::new(CgroupFSV2MemoryCurrentReader::new(
-            &base_path.join(CGROUP_MEMORY_CURRENT_FILE_SLUG),
-        )?);
-        let memory_events = Mutex::new(CgroupFSV2MemoryEventReader::new(
-            &base_path.join(CGROUP_MEMORY_EVENTS_FILE_SLUG),
-        )?);
-        let memory_peak = Mutex::new(CgroupFSV2MemoryPeakReader::new(
-            &base_path.join(CGROUP_MEMORY_PEAK_FILE_SLUG),
-        )?);
-        let memory_stat = Mutex::new(CgroupFSV2MemoryStatReader::new(
-            &base_path.join(CGROUP_MEMORY_STAT_FILE_SLUG),
-        )?);
-        let pids_current = Mutex::new(CgroupFSV2PidsCurrentReader::new(
-            &base_path.join(CGROUP_PIDS_CURRENT_FILE_SLUG),
-        )?);
-        let pids_event = Mutex::new(CgroupFSV2PidsEventReader::new(
-            &base_path.join(CGROUP_PIDS_EVENTS_FILE_SLUG),
-        )?);
-        let pids_peak = Mutex::new(CgroupFSV2PidsPeakReader::new(
-            &base_path.join(CGROUP_PIDS_PEAK_FILE_SLUG),
-        )?);
+        // let pids_current = Mutex::new(CgroupFSV2PidsCurrentReader::new(
+        //     &base_path.join(CGROUP_PIDS_CURRENT_FILE_SLUG),
+        // )?);
         let cpu_pressure = Mutex::new(ProcProcessGeneralReader::new(
             &base_path.join(CGROUP_CPU_PRESSURE_FILE_SLUG),
         )?);
@@ -197,19 +157,11 @@ impl CgroupReader {
         let properties = CgroupStaticProperties::default();
 
         Ok(Self {
-            cgroup_events: cgroup_events,
-            cgroup_procs: cgroup_procs,
             cpu_pressure: cpu_pressure,
             cpu_stat: cpu_stat,
             io_pressure: io_pressure,
-            memory_current: memory_current,
-            memory_events: memory_events,
             memory_pressure: memory_pressure,
-            memory_peak: memory_peak,
-            memory_stat: memory_stat,
-            pids_current: pids_current,
-            pids_event: pids_event,
-            pids_peak: pids_peak,
+            // pids_current: pids_current,
             properties: properties,
             cgroup_path: path.to_owned(),
             previous_timestamp: Mutex::new(0.0),
@@ -218,13 +170,13 @@ impl CgroupReader {
 }
 
 pub struct Cgroups {
-    pub cgroups: HashMap<String, CgroupReader, KinsightHashBuild>,
+    pub cgroups: HashMap<String, CgroupReader>,
 }
 
 impl Cgroups {
     pub fn new() -> Self {
         Self {
-            cgroups: HashMap::with_hasher(KinsightHashBuild::default()),
+            cgroups: HashMap::new(),
         }
     }
 
@@ -332,15 +284,15 @@ impl Cgroups {
             (*reader.values(), *reader.prev_values())
         };
 
-        let tids_current = {
-            let Ok(mut reader) = cgroup_reader.pids_current.lock() else {
-                return false;
-            };
-            if !reader.read_and_parse() {
-                return false;
-            }
-            reader.values().pids
-        };
+        // let tids_current = {
+        //     let Ok(mut reader) = cgroup_reader.pids_current.lock() else {
+        //         return false;
+        //     };
+        //     if !reader.read_and_parse() {
+        //         return false;
+        //     }
+        //     reader.values().pids
+        // };
 
         let current_time = monotonic();
 
@@ -482,7 +434,7 @@ impl Cgroups {
             message.memory_full_pct = 0.0;
         }
 
-        message.tids_current = tids_current;
+        // message.tids_current = tids_current;
 
         true
     }
