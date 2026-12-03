@@ -54,6 +54,37 @@ pub struct NetworkMetrics {
 }
 
 #[derive(Debug, Default)]
+pub struct DiskMetrics {
+    pub name: String,
+    pub disk_usage: Option<f64>,
+    pub partition_size: Option<u64>,
+    pub filesystem_type: Option<String>,
+
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
+    pub discard_bytes_per_sec: f64,
+    pub disk_total_bytes_per_sec: f64,
+
+    pub read_completed: u64,
+    pub read_merged: u64,
+    pub read_sectors: u64,
+    pub time_spent_read_ms: u64,
+
+    pub write_completed: u64,
+    pub write_merged: u64,
+    pub write_sectors: u64,
+    pub time_spent_write_ms: u64,
+
+    pub discard_completed: u64,
+    pub discard_merged: u64,
+    pub discard_sectors: u64,
+    pub time_spent_discard_ms: u64,
+
+    pub major: u32,
+    pub minor: u32,
+}
+
+#[derive(Debug, Default)]
 pub struct SystemWideMetrics {
     pub time: f64,
     pub time_delta: f64,
@@ -91,4 +122,61 @@ pub struct CpuPIDMetrics {
     pub cgroup: String,
     pub comm: String,
     pub cmdline: String,
+}
+
+#[derive(Debug, Default)]
+pub struct CgroupMetrics {
+    pub time: f64,
+    pub time_delta: f64,
+    pub full_path: String,
+    // onetime parse and omit them
+    pub tids_max: Option<u64>,
+    pub memory_min: Option<u64>,
+    pub memory_low: Option<u64>,
+    pub memory_high: Option<u64>,
+    pub memory_max: Option<u64>,
+    pub memory_swap_max: Option<u64>,
+    pub memory_zswap_max: Option<u64>,
+    pub memory_oom_group: bool,
+    pub memory_zswap_writeback: bool,
+    pub cpu_weight: u64,
+    pub cpu_max_usec: Option<u64>,
+    pub cpu_max_period_usec: u64,
+    pub cpuset_cpus: String,
+    pub cpuset_cpus_effective: String,
+    pub cpuset_mems: String,
+    pub cpuset_mems_effective: String,
+
+    // cpu metrics
+    pub usage_pct: f64,
+    pub user_pct: f64,
+    pub system_pct: f64,
+    pub nr_periods_per_sec: f64,
+    pub nr_throttled_per_sec: f64,
+    pub throttled_pct: f64,
+    pub tids_current: u64,
+
+    // pressure metrics
+    pub cpu_some_pct: f64,
+    pub cpu_full_pct: f64,
+    pub io_some_pct: f64,
+    pub io_full_pct: f64,
+    pub memory_some_pct: f64,
+    pub memory_full_pct: f64,
+
+    // IO cgroups
+    pub major: u32,
+    pub minor: u32,
+    pub rbytes_per_sec: f64,
+    pub wbytes_per_sec: f64,
+    pub rios_per_sec: f64,
+    pub wios_per_sec: f64,
+    pub dbytes_per_sec: f64,
+    pub dios_per_sec: f64,
+    pub rwbytes_per_sec: f64,
+
+    pub cost_usage_pct: Option<f64>,
+    pub cost_wait_pct: Option<f64>,
+    pub cost_indebt_pct: Option<f64>,
+    pub cost_indelay_pct: Option<f64>,
 }

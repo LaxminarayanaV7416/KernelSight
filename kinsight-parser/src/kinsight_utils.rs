@@ -26,8 +26,12 @@ impl Hasher for KinsightHasher {
         self.hash = i as u64;
     }
 
+    #[inline]
     fn write(&mut self, _bytes: &[u8]) {
-        unreachable!("KinsightHasher only supports i32, u32, u64, i64 keys");
+        self.hash = 0;
+        for &byte in _bytes {
+            self.hash = self.hash.wrapping_add(byte as u64);
+        }
     }
 
     #[inline]

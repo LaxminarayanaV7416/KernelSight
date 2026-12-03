@@ -1,3 +1,4 @@
+mod cgroupv2_parser;
 mod kinsight;
 mod kinsight_utils;
 mod procfs_parser;

@@ -91,6 +91,7 @@ name = "kernelSight"
 version = "0.1.0"
 dependencies = [
  "basic-toml",
+ "kinsight-cgroups-v2",
  "kinsight-common",
  "kinsight-ebpf",
  "kinsight-parser",

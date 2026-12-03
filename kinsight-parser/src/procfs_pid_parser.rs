@@ -14,7 +14,6 @@ use kinsight_proc_pid_parser::parse_procfs_pid_comm;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use papaya::HashMap;
-use std::collections::HashMap as StdHashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
