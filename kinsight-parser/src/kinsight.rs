@@ -1,19 +1,19 @@
 use super::procfs_parser::procfs_metrics_collector;
 use super::procfs_pid_parser::PidsProcFS;
 use super::sensors::procfs_scrapper_sensor;
+use kinsight_common::Config;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
-use kinsight_common::config::{Config, ProcFSConfigTrait};
+use kinsight_writer::initiate_generic_mpsc_channel;
+use kinsight_writer::initiate_mpsc_channel;
 use kinsight_writer::CpuPIDMetrics;
 use kinsight_writer::MessagePool;
 use kinsight_writer::PIDActions;
-use kinsight_writer::initiate_generic_mpsc_channel;
-use kinsight_writer::initiate_mpsc_channel;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -25,7 +25,7 @@ fn pids_orchestrator(
     transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
 ) -> Result<Vec<JoinHandle<()>>> {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
-    let global_heart_beat = config.heart_beat;
+    let global_heart_beat = config.polling_rate;
     let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(10);
     let thread_builder = thread::Builder::new().name("ProcFSPidsSensorThread".to_string());
     let pids = Arc::new(PidsProcFS::new());
@@ -89,7 +89,7 @@ pub fn kinsight_initializer(
         initiate_generic_mpsc_channel::<PIDActions>();
     let sensors_thread = procfs_scrapper_sensor(
         transmitter_pids.clone(),
-        config.heart_beat,
+        config.polling_rate,
         Arc::clone(&signaller),
     )?;
     threads.push(sensors_thread);

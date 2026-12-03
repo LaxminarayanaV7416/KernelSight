@@ -11,6 +11,7 @@ pub enum ProcParserError {
     GPUError(String),
     ThreadSpawningError(String),
     SysCallError(String),
+    NetLinkError(String),
     ParseError(Box<dyn Error + Send + Sync + 'static>),
 }
 
@@ -31,6 +32,7 @@ impl Display for ProcParserError {
             Self::FileReadError(path) => write!(f, "FileReadError::: {}", path),
             Self::GPUError(gpu_error) => write!(f, "GPUError::: {}", gpu_error),
             Self::SysCallError(error_details) => write!(f, "SysCallError::: {}", error_details),
+            Self::NetLinkError(error_details) => write!(f, "NetLinkEBPFError::: {}", error_details),
             Self::ThreadSpawningError(thread_info) => {
                 write!(f, "ThreadSpawningError::: {}", thread_info)
             }

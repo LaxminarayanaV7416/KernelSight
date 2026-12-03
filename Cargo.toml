@@ -4,7 +4,6 @@ members = [
     "kinsight-gpu-parser",
     "kinsight-common",
     "kinsight-proc-parser",
-    "kinsight-cgroups-v1",
     "kinsight-cgroups-v2",
     "kinsight-ebpf",
     "kinsight-proc-pid-parser",
@@ -40,6 +39,7 @@ opt-level = 3
 kinsight-common = { path = "./kinsight-common" }
 kinsight-parser = {path = "./kinsight-parser" }
 kinsight-writer = {path = "./kinsight-writer" }
+kinsight-ebpf = {path = "./kinsight-ebpf" }
 serde = { workspace = true }
 basic-toml = { workspace = true }
 libc = { workspace = true }

@@ -92,6 +92,7 @@ version = "0.1.0"
 dependencies = [
  "basic-toml",
  "kinsight-common",
+ "kinsight-ebpf",
  "kinsight-parser",
  "kinsight-writer",
  "libc",
@@ -99,10 +100,6 @@ dependencies = [
  "serde",
  "signal-hook",
 ]
-
-[[package]]
-name = "kinsight-cgroups-v1"
-version = "0.1.0"
 
 [[package]]
 name = "kinsight-cgroups-v2"
@@ -124,6 +121,10 @@ dependencies = [
 [[package]]
 name = "kinsight-ebpf"
 version = "0.1.0"
+dependencies = [
+ "kinsight-common",
+ "rustix",
+]
 
 [[package]]
 name = "kinsight-gpu-parser"

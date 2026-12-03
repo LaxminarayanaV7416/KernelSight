@@ -2,8 +2,9 @@ use rustix::fd::OwnedFd;
 use rustix::io::{Errno, Result};
 
 use rustix::net::{
-    self, AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType,
+    self,
     netlink::{self, SocketAddrNetlink},
+    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType,
 };
 
 // ============================================================
@@ -101,7 +102,7 @@ fn subscribe(socket: &OwnedFd) -> Result<()> {
     write_u32(&mut message, 20, CN_VAL_PROC);
 
     // Connector payload length
-    write_u16(&mut message, 32, 4);
+    write_u16(&mut message, 32, 8);
 
     // struct proc_input.mcast_op
     write_u32(&mut message, 36, PROC_CN_MCAST_LISTEN);
@@ -179,20 +180,69 @@ fn process_event(event: &[u8]) -> Result<()> {
             );
         }
 
-        PROC_EVENT_EXIT if event.len() >= 32 => {
+        PROC_EVENT_EXIT if event.len() >= 40 => {
             let pid = read_u32(event, 16);
             let tgid = read_u32(event, 20);
-
             let exit_code = read_u32(event, 24);
             let exit_signal = read_u32(event, 28);
+            let parent_pid = read_u32(event, 32);
+            let parent_tgid = read_u32(event, 36);
 
             if pid == tgid {
                 println!(
-                    "[LEADER EXITED] PID={} Code={} Signal={} TS={}",
-                    pid, exit_code, exit_signal, timestamp_ns,
+                    "[LEADER EXITED] PID={} PPID={} Code={} Signal={} CPU={} TS={}",
+                    tgid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
                 );
             } else {
-                println!("[THREAD EXITED] TID={} TGID={}", pid, tgid,);
+                println!(
+                    "[THREAD EXITED] TID={} TGID={} ParentTID={} ParentTGID={} \
+                     Code={} Signal={} CPU={} TS={}",
+                    pid, tgid, parent_pid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
+                );
+            }
+        }
+
+        PROC_NONZERO_EXIT if event.len() >= 40 => {
+            // PROC_EVENT_NONZERO_EXIT uses struct exit_proc_event.
+            let pid = read_u32(event, 16);
+            let tgid = read_u32(event, 20);
+            let exit_code = read_u32(event, 24);
+            let exit_signal = read_u32(event, 28);
+            let parent_pid = read_u32(event, 32);
+            let parent_tgid = read_u32(event, 36);
+
+            if pid == tgid {
+                println!(
+                    "[PROCESS NONZERO EXIT] PID={} PPID={} Code={} Signal={} CPU={} TS={}",
+                    tgid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
+                );
+            } else {
+                println!(
+                    "[THREAD NONZERO EXIT] TID={} TGID={} ParentTID={} ParentTGID={} \
+                     Code={} Signal={} CPU={} TS={}",
+                    pid, tgid, parent_pid, parent_tgid, exit_code, exit_signal, cpu, timestamp_ns,
+                );
+            }
+        }
+
+        PROC_COREDUMP_EXIT if event.len() >= 32 => {
+            // PROC_EVENT_COREDUMP uses struct coredump_proc_event.
+            let pid = read_u32(event, 16);
+            let tgid = read_u32(event, 20);
+            let parent_pid = read_u32(event, 24);
+            let parent_tgid = read_u32(event, 28);
+
+            if pid == tgid {
+                println!(
+                    "[PROCESS COREDUMP] PID={} PPID={} CPU={} TS={}",
+                    tgid, parent_tgid, cpu, timestamp_ns,
+                );
+            } else {
+                println!(
+                    "[THREAD COREDUMP] TID={} TGID={} ParentTID={} ParentTGID={} \
+                     CPU={} TS={}",
+                    pid, tgid, parent_pid, parent_tgid, cpu, timestamp_ns,
+                );
             }
         }
 
