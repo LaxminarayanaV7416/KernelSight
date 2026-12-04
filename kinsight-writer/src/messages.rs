@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CpuSystemMetrics {
     pub cpu_utilization_percentage: f64,         // Done
     pub cpu_core_utilization_per_core: Vec<f64>, // Done
@@ -14,7 +14,7 @@ pub struct CpuSystemMetrics {
     pub total_thread_running: u64,               // direct value from /proc/loadavg
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MemorySystemMetrics {
     pub total_ram: u64, // Read MemTotal directly (total usable RAM after kernel binary & reserved boot allocations).
     pub available_ram: u64, // Read MemAvailable directly (kernel estimate of RAM available for new workloads without swapping).
@@ -37,7 +37,7 @@ pub struct MemorySystemMetrics {
     pub memory_pressure: f64, // /proc/pressure/memory total
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct NetworkMetrics {
     pub total_download_bytes: u64,     // direct map from /proc/net/dev
     pub total_donwload_packets: u64,   // direct map from /proc/net/dev
@@ -53,7 +53,7 @@ pub struct NetworkMetrics {
     pub rate_upload_packets: f64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct DiskMetrics {
     pub name: String,
     pub disk_usage: Option<f64>,
@@ -84,7 +84,7 @@ pub struct DiskMetrics {
     pub minor: u32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SystemWideMetrics {
     pub time: f64,
     pub time_delta: f64,
@@ -93,7 +93,7 @@ pub struct SystemWideMetrics {
     pub network_metrics: HashMap<String, NetworkMetrics>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CpuPIDMetrics {
     pub time: f64,
     pub time_delta: f64,
@@ -124,7 +124,7 @@ pub struct CpuPIDMetrics {
     pub cmdline: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CgroupMetrics {
     pub time: f64,
     pub time_delta: f64,
@@ -181,7 +181,7 @@ pub struct CgroupMetrics {
     pub cost_indelay_pct: Option<f64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct GpuDeviceMessage {
     pub timestamp: f64,
     pub gpu_index: u32,

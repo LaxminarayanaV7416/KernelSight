@@ -10,3 +10,8 @@ kinsight-proc-pid-parser = {path = "../kinsight-proc-pid-parser" }
 # kinsight-gpu-parser = {path = "../kinsight-gpu-parser" }
 kinsight-cgroups-v2 = {path = "../kinsight-cgroups-v2" }
 papaya = "0.2.5"
+arrow-schema = "57"
+parquet = { version = "57", default-features = false, features = ["arrow", "snap"] }
+serde = { workspace = true }
+serde_arrow = { version = "0.15.1", features = ["arrow-57"] }
+tempfile = "3"

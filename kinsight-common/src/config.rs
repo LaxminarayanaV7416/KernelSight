@@ -8,6 +8,7 @@ pub enum WriterType {
     Tui,
     ConsoleLog,
     WriteToFile { path: PathBuf },
+    Parquet { path: PathBuf },
 }
 
 #[derive(Debug, Deserialize)]

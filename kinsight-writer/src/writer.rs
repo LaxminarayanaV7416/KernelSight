@@ -114,6 +114,12 @@ impl Writer {
                 }
                 None => WriterBackend::File(WriteToFileWriter::new(path.join("default.log"))?),
             },
+            WriterType::Parquet { .. } => {
+                return Err(ProcParserError::unknown(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Parquet output must be started through start_message_writer",
+                )));
+            }
         };
 
         Ok(Self { backend })

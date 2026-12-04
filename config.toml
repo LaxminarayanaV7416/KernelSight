@@ -5,6 +5,10 @@ message_pool = 10
 # writer_type = "consolelog" # or "consolelog"
 
 # OR for WriteToFile:
+# [writer_type]
+# writer_type = "writetofile"
+# path = "/tmp/kernelinsight"
+
 [writer_type]
-writer_type = "writetofile"
-path = "/tmp/kernelinsight"
+writer_type = "parquet"
+path = "./metrics"
