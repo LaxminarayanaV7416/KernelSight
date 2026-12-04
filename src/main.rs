@@ -3,8 +3,6 @@ use kinsight_common::ProcParserError;
 use kinsight_common::Result;
 use kinsight_common::update_ulimit;
 use kinsight_common::utils::signal_handler;
-use kinsight_ebpf::TaskStatsListener;
-use kinsight_ebpf::netlink_events_loop;
 use kinsight_parser::kinsight_initializer;
 use std::sync::Arc;
 use std::sync::LazyLock;

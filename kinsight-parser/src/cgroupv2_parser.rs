@@ -120,31 +120,16 @@ pub struct CgroupReader {
     pub cpu_stat: Mutex<CgroupFSV2CPUStatReader>,
     pub io_pressure: Mutex<ProcProcessGeneralReader>,
     pub memory_pressure: Mutex<ProcProcessGeneralReader>,
-    // pub pids_current: Mutex<CgroupFSV2PidsCurrentReader>,
-
-    // Add when implemented:
-    // pub io_stat: Mutex<CgroupFSV2IoStatReader>,
-    // pub memory_events_local: Mutex<CgroupFSV2MemoryEventReader>,
-    // pub memory_swap_current: Mutex<CgroupFSV2MemorySwapCurrentReader>,
-    // pub memory_swap_events: Mutex<CgroupFSV2MemorySwapEventReader>,
-    // pub memory_numa_stat: Mutex<CgroupFSV2MemoryNumaStatReader>,
-    // pub cgroup_stat: Mutex<CgroupFSV2CgroupStatReader>,
     pub properties: CgroupStaticProperties,
     pub previous_timestamp: Mutex<f64>,
-    pub cgroup_path: String,
 }
 
 impl CgroupReader {
     pub fn new(path: &str) -> Result<Self> {
         let base_path = Path::new(CGROUP_V2_MOUNT_PATH).join(path);
-        println!("{:?}", base_path);
-
         let cpu_stat = Mutex::new(CgroupFSV2CPUStatReader::new(
             &base_path.join(CGROUP_CPU_STAT_FILE_SLUG),
         )?);
-        // let pids_current = Mutex::new(CgroupFSV2PidsCurrentReader::new(
-        //     &base_path.join(CGROUP_PIDS_CURRENT_FILE_SLUG),
-        // )?);
         let cpu_pressure = Mutex::new(ProcProcessGeneralReader::new(
             &base_path.join(CGROUP_CPU_PRESSURE_FILE_SLUG),
         )?);
@@ -154,17 +139,18 @@ impl CgroupReader {
         let io_pressure = Mutex::new(ProcProcessGeneralReader::new(
             &base_path.join(CGROUP_IO_PRESSURE_FILE_SLUG),
         )?);
-        let properties = CgroupStaticProperties::default();
+        let mut properties = CgroupStaticProperties::default();
+        properties
+            .full_path
+            .push_str(&base_path.to_string_lossy().into_owned());
 
         Ok(Self {
             cpu_pressure: cpu_pressure,
             cpu_stat: cpu_stat,
             io_pressure: io_pressure,
             memory_pressure: memory_pressure,
-            // pids_current: pids_current,
             properties: properties,
-            cgroup_path: path.to_owned(),
-            previous_timestamp: Mutex::new(0.0),
+            previous_timestamp: Mutex::new(monotonic()),
         })
     }
 }
@@ -283,16 +269,6 @@ impl Cgroups {
             }
             (*reader.values(), *reader.prev_values())
         };
-
-        // let tids_current = {
-        //     let Ok(mut reader) = cgroup_reader.pids_current.lock() else {
-        //         return false;
-        //     };
-        //     if !reader.read_and_parse() {
-        //         return false;
-        //     }
-        //     reader.values().pids
-        // };
 
         let current_time = monotonic();
 

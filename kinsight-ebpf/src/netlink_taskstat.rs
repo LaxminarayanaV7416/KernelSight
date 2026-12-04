@@ -2,6 +2,9 @@ use super::utils::{align4, read_u16, read_u32, read_u64};
 use kinsight_common::CPU_CORES;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
+use kinsight_common::monotonic;
+use kinsight_writer::CpuPIDMetrics;
+use kinsight_writer::MessagePool;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
@@ -11,7 +14,9 @@ use rustix::net::{
 };
 use rustix::time::Timespec;
 use std::sync::Arc;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::thread;
 use std::thread::JoinHandle;
 
@@ -128,88 +133,120 @@ impl<'a> Iterator for Messages<'a> {
     }
 }
 
-#[derive(Debug)]
-pub struct TaskStats<'a> {
-    pub version: u16,
-    pub pid: u32,
-    pub ppid: u32,
-    pub tgid: Option<u32>,
-    pub comm: &'a str,
-    pub exit_code: u32,
-    pub group_dead: Option<bool>,
-    pub elapsed_us: u64,
-    pub user_cpu_us: u64,
-    pub system_cpu_us: u64,
-    pub peak_rss_kib: u64,
-    pub peak_vm_kib: u64,
-    pub minor_faults: u64,
-    pub major_faults: u64,
-    pub read_bytes: u64,
-    pub write_bytes: u64,
-    pub voluntary_context_switches: u64,
-    pub involuntary_context_switches: u64,
-    pub cpu_delay_ns: u64,
-    pub block_io_delay_ns: u64,
-    pub start_time_secs: u64,
-}
+// #[derive(Debug)]
+// pub struct TaskStats<'a> {
+//     pub version: u16,
+//     pub time: f64,
+//     pub comm: &'a str,
+// }
+//
+// impl<'a> TaskStats<'a> {
+//     pub fn parse(
+//         data: &'a [u8],
+//         slot: Option<Arc<RwLock<CpuPIDMetrics>>>,
+//     ) -> Option<Arc<RwLock<CpuPIDMetrics>>> {
+//         // Fields through involuntary_context_switches require bytes through 288.
+//         if data.len() < 288 {
+//             return None;
+//         }
+//         let version = read_u16(data, 0);
+//         if version >= 10 && data.len() < 352 {
+//             return None;
+//         }
+//         if version >= 12 && data.len() < 372 {
+//             return None;
+//         }
+//         let comm_bytes = data.get(80..112)?;
+//         let comm_len = comm_bytes
+//             .iter()
+//             .position(|&x| x == 0)
+//             .unwrap_or(comm_bytes.len());
+//
+//         let comm = std::str::from_utf8(&comm_bytes[..comm_len]).unwrap_or("<non-UTF8>");
+//
+//         match slot {
+//             Some(pool_slot) => match pool_slot.write() {
+//                 Ok(mut message) => {
+//                     message.pid = read_u32(data, 128) as u64;
+//                     message.time = monotonic();
+//                     message.time_delta = 0.0;
+//                     message.ppid = read_u32(data, 132) as u64;
+//                     message.process_state = 'X';
+//                     message.user_cpu_time = read_u64(data, 152);
+//                     message.system_cpu_time = read_u64(data, 160);
+//                     message.total_cpu_time = message.user_cpu_time + message.system_cpu_time;
+//                     message.num_threads = 0;
+//                     message.voluntary_ctxt = read_u64(data, 272);
+//                     message.non_voluntary_ctxt = read_u64(data, 280);
+//                     message.ctxt_switch_time_delta = 0;
+//                     message.minor_page_fault = read_u64(data, 168);
+//                     message.major_page_fault = read_u64(data, 176);
+//                     message.scheduling_runtime = 0;
+//                     message.runqueue_wait_time = read_u64(data, 24);
+//                     message.timeslices = 0;
+//                     message.last_cpu_used = 0;
+//                     message.scheduling_policy = 0;
+//                     message.cpu_affinity = 0;
+//                     message.process_start_time = if version >= 10 {
+//                         read_u64(data, 344)
+//                     } else {
+//                         read_u32(data, 136) as u64
+//                     };
+//                     message.total_program_size = 0;
+//                     message.resident_set_size = read_u64(data, 200);
+//                     message.shared_data = 0;
+//                     message.cgroup = "".to_string();
+//                     message.comm = comm.to_string();
+//                     message.cmdline = "".to_string();
+//                 }
+//             },
+//             None => (),
+//         }
+//     }
+// }
 
-impl<'a> TaskStats<'a> {
-    pub fn parse(data: &'a [u8]) -> Option<Self> {
-        // Fields through involuntary_context_switches require bytes through 288.
-        if data.len() < 288 {
-            return None;
-        }
-        let version = read_u16(data, 0);
-        if version >= 10 && data.len() < 352 {
-            return None;
-        }
-        if version >= 12 && data.len() < 372 {
-            return None;
-        }
-        let comm_bytes = data.get(80..112)?;
-        let comm_len = comm_bytes
-            .iter()
-            .position(|&x| x == 0)
-            .unwrap_or(comm_bytes.len());
-
-        let comm = std::str::from_utf8(&comm_bytes[..comm_len]).unwrap_or("<non-UTF8>");
-
-        Some(Self {
-            version,
-            exit_code: read_u32(data, 4),
-            group_dead: if version >= 12 {
-                Some(*data.get(8)? & AGROUP != 0)
-            } else {
-                None
-            },
-            cpu_delay_ns: read_u64(data, 24),
-            block_io_delay_ns: read_u64(data, 40),
-            comm,
-            pid: read_u32(data, 128),
-            ppid: read_u32(data, 132),
-            elapsed_us: read_u64(data, 144),
-            user_cpu_us: read_u64(data, 152),
-            system_cpu_us: read_u64(data, 160),
-            minor_faults: read_u64(data, 168),
-            major_faults: read_u64(data, 176),
-            peak_rss_kib: read_u64(data, 200),
-            peak_vm_kib: read_u64(data, 208),
-            read_bytes: read_u64(data, 248),
-            write_bytes: read_u64(data, 256),
-            voluntary_context_switches: read_u64(data, 272),
-            involuntary_context_switches: read_u64(data, 280),
-            start_time_secs: if version >= 10 {
-                read_u64(data, 344)
-            } else {
-                read_u32(data, 136) as u64
-            },
-            tgid: if version >= 12 {
-                Some(read_u32(data, 368))
-            } else {
-                None
-            },
-        })
+fn fill_taskstats_metrics(pid: u32, data: &[u8], message: &mut CpuPIDMetrics) -> bool {
+    if data.len() < 288 {
+        return false;
     }
+    let comm = &data[80..112];
+    let end = comm
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(comm.len());
+    let comm = std::str::from_utf8(&comm[..end]).unwrap_or("<non-UTF8>");
+
+    // CpuPIDMetrics uses /proc clock ticks; TASKSTATS reports microseconds.
+    let to_ticks = |micros: u64| {
+        ((u128::from(micros) * u128::from(*kinsight_common::CPU_HZ)) / 1_000_000)
+            .min(u128::from(u64::MAX)) as u64
+    };
+    let user_cpu_time = to_ticks(read_u64(data, 152));
+    let system_cpu_time = to_ticks(read_u64(data, 160));
+
+    // Reuse the command string allocation and reset fields not supplied by TASKSTATS.
+    let mut name = std::mem::take(&mut message.comm);
+    name.clear();
+    name.push_str(comm);
+
+    *message = CpuPIDMetrics {
+        time: monotonic(),
+        pid: u64::from(pid),
+        ppid: u64::from(read_u32(data, 132)),
+        process_state: 'X',
+        user_cpu_time,
+        system_cpu_time,
+        total_cpu_time: user_cpu_time.saturating_add(system_cpu_time),
+        minor_page_fault: read_u64(data, 168),
+        major_page_fault: read_u64(data, 176),
+        voluntary_ctxt: read_u64(data, 272),
+        non_voluntary_ctxt: read_u64(data, 280),
+        runqueue_wait_time: read_u64(data, 24),
+        comm: name,
+        cgroup: "TASKSTAT".to_string(),
+        ..CpuPIDMetrics::default()
+    };
+    true
 }
 
 fn create_socket() -> Result<OwnedFd> {
@@ -228,6 +265,14 @@ fn create_socket() -> Result<OwnedFd> {
     })?;
     net::sockopt::set_socket_recv_buffer_size(&socket, 4 * 1024 * 1024).map_err(|_| {
         ProcParserError::NetLinkError("NetLink TaskStat Socket buffer setting Error".to_string())
+    })?;
+    net::sockopt::set_socket_timeout(
+        &socket,
+        net::sockopt::Timeout::Recv,
+        Some(std::time::Duration::from_secs(1)),
+    )
+    .map_err(|error| {
+        ProcParserError::NetLinkError(format!("failed to set TASKSTATS receive timeout: {error}"))
     })?;
     Ok(socket)
 }
@@ -395,89 +440,58 @@ fn register_exit_events(socket: &OwnedFd, family_id: u16, cpu_list: &[u8]) -> Re
     )
 }
 
-fn process_taskstats_message(payload: &[u8]) {
-    if payload.len() < GENL_HDR_LEN {
-        return;
+// Returns false only when the output receiver has closed.
+fn process_taskstats_message(
+    payload: &[u8],
+    message_pool: &MessagePool<CpuPIDMetrics>,
+    transmitter: &Sender<Arc<RwLock<CpuPIDMetrics>>>,
+) -> bool {
+    if payload.len() < GENL_HDR_LEN || payload[0] != TASKSTATS_CMD_NEW {
+        return true;
     }
 
-    if payload[0] != TASKSTATS_CMD_NEW {
-        return;
-    }
+    for (kind, nested) in Attributes::new(&payload[GENL_HDR_LEN..]) {
+        // Publish per-task exits only. CpuPIDMetrics cannot distinguish
+        // a TGID aggregate from a per-task record with the same ID.
+        if kind != TASKSTATS_TYPE_AGGR_PID {
+            continue;
+        }
 
-    let attributes = &payload[GENL_HDR_LEN..];
-
-    for (kind, nested) in Attributes::new(attributes) {
-        let is_group = match kind {
-            TASKSTATS_TYPE_AGGR_PID => false,
-            TASKSTATS_TYPE_AGGR_TGID => true,
-            _ => continue,
-        };
-
-        let mut id = None;
-        let mut stats_data = None;
-
-        for (nested_kind, data) in Attributes::new(nested) {
-            match nested_kind {
-                TASKSTATS_TYPE_PID | TASKSTATS_TYPE_TGID => {
-                    id = Some(read_u32(data, 0));
-                }
-
-                TASKSTATS_TYPE_STATS => {
-                    stats_data = Some(data);
-                }
-
+        let mut pid = None;
+        let mut stats = None;
+        for (kind, data) in Attributes::new(nested) {
+            match kind {
+                TASKSTATS_TYPE_PID if data.len() >= 4 => pid = Some(read_u32(data, 0)),
+                TASKSTATS_TYPE_STATS => stats = Some(data),
                 _ => {}
             }
         }
 
-        let (Some(id), Some(data)) = (id, stats_data) else {
+        let (Some(pid), Some(stats)) = (pid, stats) else {
             continue;
         };
-
-        let Some(stats) = TaskStats::parse(data) else {
-            continue;
+        let Some(slot) = message_pool.acquire() else {
+            continue; // Drop the event rather than grow the queue.
         };
 
-        if is_group {
-            println!(
-                "[GROUP ACCOUNTING] TGID={} CPU_DELAY={}ns",
-                id, stats.cpu_delay_ns,
-            );
+        let populated = match slot.write() {
+            Ok(mut message) => fill_taskstats_metrics(pid, stats, &mut message),
+            Err(_) => false,
+        };
 
-            continue;
+        if populated && transmitter.send(slot).is_err() {
+            return false;
         }
-
-        println!(
-            "[TASK EXITED] \
-             TID={} TGID={:?} PPID={} COMM={} \
-             GROUP_DEAD={:?} \
-             LIFETIME={}us USER_CPU={}us SYSTEM_CPU={}us \
-             PEAK_RSS={:?}KiB \
-             MINFLT={} MAJFLT={} \
-             READ={:?}B WRITE={:?}B \
-             NVCSW={:?} NIVCSW={:?} \
-             CPU_DELAY={}ns",
-            id,
-            stats.tgid,
-            stats.ppid,
-            stats.comm,
-            stats.group_dead,
-            stats.elapsed_us,
-            stats.user_cpu_us,
-            stats.system_cpu_us,
-            stats.peak_rss_kib,
-            stats.minor_faults,
-            stats.major_faults,
-            stats.read_bytes,
-            stats.write_bytes,
-            stats.voluntary_context_switches,
-            stats.involuntary_context_switches,
-            stats.cpu_delay_ns,
-        );
     }
+    true
 }
 
-fn wait_for_registration_ack(socket: &OwnedFd, family_id: u16) -> Result<()> {
+fn wait_for_registration_ack(
+    socket: &OwnedFd,
+    family_id: u16,
+    message_pool: &MessagePool<CpuPIDMetrics>,
+    transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
+) -> Result<()> {
     const REGISTRATION_SEQUENCE: u32 = 2;
 
     let mut buffer = [0u8; 65536];
@@ -495,7 +509,7 @@ fn wait_for_registration_ack(socket: &OwnedFd, family_id: u16) -> Result<()> {
                 // A TASKSTATS event can theoretically arrive alongside the
                 // acknowledgement. Process it rather than dropping it.
                 if message.kind == family_id {
-                    process_taskstats_message(message.payload);
+                    process_taskstats_message(message.payload, &message_pool, &transmitter);
                 }
 
                 continue;
@@ -520,7 +534,11 @@ pub struct TaskStatsListener {
 }
 
 impl TaskStatsListener {
-    pub fn new(signaller: Arc<AtomicBool>) -> Result<Self> {
+    pub fn new(
+        signaller: Arc<AtomicBool>,
+        message_pool: &MessagePool<CpuPIDMetrics>,
+        transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
+    ) -> Result<Self> {
         let socket = create_socket()?;
 
         let family_id = resolve_taskstats_family(&socket, signaller)?;
@@ -539,7 +557,7 @@ impl TaskStatsListener {
         let mut cpu_list = cpu_mask.into_bytes();
         cpu_list.push(0);
         register_exit_events(&socket, family_id, &cpu_list)?;
-        wait_for_registration_ack(&socket, family_id)?;
+        wait_for_registration_ack(&socket, family_id, &message_pool, transmitter)?;
         println!("[TASKSTATS] Family ID: {}", family_id,);
         println!("[TASKSTATS] Registering CPUs: {}", *CPU_CORES,);
 
@@ -554,13 +572,12 @@ impl TaskStatsListener {
         &self.socket
     }
 
-    pub fn listen(&self, signaller: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
-        let socket = self.socket.try_clone().map_err(|error| {
-            ProcParserError::NetLinkError(format!("failed to clone TASKSTATS socket: {error}"))
-        })?;
-
-        let family_id = self.family_id;
-
+    pub fn listen(
+        self,
+        signaller: Arc<AtomicBool>,
+        message_pool: MessagePool<CpuPIDMetrics>,
+        transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
+    ) -> Result<JoinHandle<()>> {
         const POLL_TIMEOUT: Timespec = Timespec {
             tv_sec: 0,
             tv_nsec: 100_000_000, // 100 milliseconds
@@ -568,6 +585,9 @@ impl TaskStatsListener {
         let thread_handle = thread::Builder::new()
             .name("NetLinkTaskStatsThread".to_string())
             .spawn(move || {
+                let listener = self;
+                let socket = listener.socket();
+                let family_id = listener.family_id;
                 let mut buffer = [0u8; 65536];
                 while !signaller.load(Ordering::Relaxed) {
                     let mut poll_fds = [PollFd::new(&socket, PollFlags::IN)];
@@ -585,7 +605,7 @@ impl TaskStatsListener {
                             continue;
                         }
                         Err(error) => {
-                            eprintln!("[TASKSTATS] Failed to poll Netlink socket: {error}");
+                            println!("[TASKSTATS] Failed to poll Netlink socket: {error}");
                             break;
                         }
                     }
@@ -594,7 +614,7 @@ impl TaskStatsListener {
                     }
                     let events = poll_fds[0].revents();
                     if events.intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL) {
-                        eprintln!("[TASKSTATS] Netlink socket poll error: {events:?}");
+                        println!("[TASKSTATS] Netlink socket poll error: {events:?}");
                         break;
                     }
                     if !events.contains(PollFlags::IN) {
@@ -610,16 +630,23 @@ impl TaskStatsListener {
                             continue;
                         }
                         Err(Errno::MSGSIZE) => {
-                            eprintln!("[TASKSTATS] Datagram truncated");
+                            println!("[TASKSTATS] Datagram truncated");
                             continue;
                         }
                         Err(error) => {
-                            eprintln!("[TASKSTATS] Netlink receive failed: {error}");
+                            println!("[TASKSTATS] Netlink receive failed: {error}");
                             break;
                         }
                     };
-                    if let Err(error) = Self::process_datagram(family_id, &buffer[..len]) {
-                        eprintln!("[TASKSTATS] Failed to process datagram: {error}");
+                    match Self::process_datagram(
+                        family_id,
+                        &buffer[..len],
+                        &message_pool,
+                        &transmitter,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => break,
+                        Err(error) => eprintln!("[TASKSTATS] Failed to process datagram: {error}"),
                     }
                 }
                 println!("[TASKSTATS] Listener stopped");
@@ -633,7 +660,12 @@ impl TaskStatsListener {
         Ok(thread_handle)
     }
 
-    fn process_datagram(family_id: u16, buffer: &[u8]) -> Result<()> {
+    fn process_datagram(
+        family_id: u16,
+        buffer: &[u8],
+        message_pool: &MessagePool<CpuPIDMetrics>,
+        transmitter: &Sender<Arc<RwLock<CpuPIDMetrics>>>,
+    ) -> Result<bool> {
         for message in Messages::new(buffer) {
             match message.kind {
                 NLMSG_ERROR => {
@@ -666,14 +698,16 @@ impl TaskStatsListener {
                 }
 
                 kind if kind == family_id => {
-                    process_taskstats_message(message.payload);
+                    if !process_taskstats_message(message.payload, message_pool, transmitter) {
+                        return Ok(false);
+                    }
                 }
 
                 _ => {}
             }
         }
 
-        Ok(())
+        Ok(true)
     }
 }
 

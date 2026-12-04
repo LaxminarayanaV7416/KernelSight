@@ -23,14 +23,11 @@ impl<const BUFFER_ARRAY_SIZE: usize> KinsightReader<BUFFER_ARRAY_SIZE> {
 
     #[inline(always)]
     pub fn read(&mut self) -> bool {
-        // here we dont need to clear the buffer since its
-        // an array and it will overwrite dont worry on that
-        self.proc_file.seek(SeekFrom::Start(0)).unwrap();
+        self.buffer_len = 0;
+        if self.proc_file.seek(SeekFrom::Start(0)).is_err() {
+            return false;
+        }
         match self.proc_file.read(&mut self.buffer) {
-            // NOTE: The we dont need to map error here
-            // idealogy is that we will return true/false
-            // based on this we will raise the filedontexist
-            // error such that it will be easier for us
             Ok(len) => {
                 self.buffer_len = len;
                 true

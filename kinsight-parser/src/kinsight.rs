@@ -5,6 +5,7 @@ use super::procfs_pid_parser::PidsProcFS;
 use kinsight_common::Config;
 use kinsight_common::ProcParserError;
 use kinsight_common::Result;
+use kinsight_ebpf::TaskStatsListener;
 use kinsight_ebpf::netlink_events_loop;
 use kinsight_writer::CgroupActions;
 use kinsight_writer::CgroupMetrics;
@@ -33,7 +34,7 @@ fn pids_orchestrator(
 ) -> Result<Vec<JoinHandle<()>>> {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
     let global_heart_beat = config.polling_rate;
-    let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(10);
+    let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(config.message_pool as usize);
     let thread_builder = thread::Builder::new().name("ProcFSPidsSensorThread".to_string());
     let pids = Arc::new(PidsProcFS::new());
     let sensor_signaller = Arc::clone(&signaller);
@@ -89,7 +90,7 @@ fn cgroups_orchestrator(
 ) -> Result<Vec<JoinHandle<()>>> {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
     let global_heart_beat = config.polling_rate;
-    let message_pool: MessagePool<CgroupMetrics> = MessagePool::new(10);
+    let message_pool: MessagePool<CgroupMetrics> = MessagePool::new(config.message_pool as usize);
     let thread_builder = thread::Builder::new().name("CgroupsSensorThread".to_string());
     let cgroups = Arc::new(Cgroups::new());
     let sensor_signaller = Arc::clone(&signaller);
@@ -136,6 +137,17 @@ fn cgroups_orchestrator(
         })?;
     threads.push(thread_writer);
     Ok(threads)
+}
+
+pub fn taskstats_orchestrator(
+    signaller: Arc<AtomicBool>,
+    config: &LazyLock<Box<Config>>,
+    transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
+) -> Result<JoinHandle<()>> {
+    let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(config.message_pool as usize);
+    let listen =
+        TaskStatsListener::new(Arc::clone(&signaller), &message_pool, transmitter.clone())?;
+    listen.listen(Arc::clone(&signaller), message_pool, transmitter.clone())
 }
 
 pub fn kinsight_initializer(
@@ -186,6 +198,17 @@ pub fn kinsight_initializer(
             "NetLink events are disabled, we will only use the proc scans for any PID creation or destroyer events"
         ),
     };
+
+    // start the taskstat
+    match taskstats_orchestrator(
+        Arc::clone(&signaller),
+        config,
+        transmit_cpu_pids_writer.clone(),
+    ) {
+        Ok(thread) => threads.push(thread),
+        Err(error) => eprintln!("[TASKSTATS] Disabled: {error}"),
+    };
+
     let sensors_thread = procfs_scrapper_sensor(
         transmitter_pids.clone(),
         config.polling_rate,
