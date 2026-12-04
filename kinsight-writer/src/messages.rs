@@ -180,3 +180,22 @@ pub struct CgroupMetrics {
     pub cost_indebt_pct: Option<f64>,
     pub cost_indelay_pct: Option<f64>,
 }
+
+#[derive(Debug, Default)]
+pub struct GpuDeviceMessage {
+    pub timestamp: f64,
+    pub gpu_index: u32,
+    // Utilization
+    pub gpu_utilization_pct: u32,
+    pub memory_utilization_pct: u32,
+    // Memory
+    pub memory_used_bytes: u64,
+    pub memory_free_bytes: u64,
+    // Processes
+    pub compute_process_count: usize,
+    // detailed processes
+    pub pid: Option<u32>,
+    pub pid_memory_bytes: Option<u64>,
+    pub pid_sm_utilization_pct: Option<u32>,
+    pub pid_memory_utilization_pct: Option<u32>,
+}

@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 kinsight-common = {path = "../kinsight-common"}
-nvml-wrapper = "0.13.0"
+kinsight-writer = {path = "../kinsight-writer"}
+nvml-wrapper.workspace = true

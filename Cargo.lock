@@ -87,7 +87,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
-name = "kernelSight"
+name = "kernelinsight"
 version = "0.1.0"
 dependencies = [
  "basic-toml",
@@ -96,7 +96,6 @@ dependencies = [
  "kinsight-ebpf",
  "kinsight-parser",
  "kinsight-writer",
- "libc",
  "rustix",
  "serde",
  "signal-hook",
@@ -133,6 +132,7 @@ name = "kinsight-gpu-parser"
 version = "0.1.0"
 dependencies = [
  "kinsight-common",
+ "kinsight-writer",
  "nvml-wrapper",
 ]
 

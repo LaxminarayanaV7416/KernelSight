@@ -1,6 +1,7 @@
 use kinsight_common::WriterType;
 use kinsight_common::{ProcParserError, Result};
 use std::fmt::Debug;
+use std::fs;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -78,7 +79,7 @@ where
     T: Debug,
 {
     fn write(&mut self, data: &T) -> Result<()> {
-        writeln!(self.writer, "{data:#?}").map_err(ProcParserError::unknown)
+        writeln!(self.writer, "{data:?}").map_err(ProcParserError::unknown)
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -99,11 +100,20 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(writer_type: WriterType) -> Result<Self> {
+    pub fn new(writer_type: WriterType, file_slug: Option<&str>) -> Result<Self> {
         let backend = match writer_type {
             WriterType::Tui => WriterBackend::Tui(TuiWriter),
             WriterType::ConsoleLog => WriterBackend::Console(ConsoleLogWriter),
-            WriterType::WriteToFile { path } => WriterBackend::File(WriteToFileWriter::new(path)?),
+            WriterType::WriteToFile { path } => match file_slug {
+                Some(file_slug) => {
+                    let _ = match fs::create_dir_all(&path) {
+                        Ok(_) => (),
+                        Err(_) => (),
+                    };
+                    WriterBackend::File(WriteToFileWriter::new(path.join(file_slug))?)
+                }
+                None => WriterBackend::File(WriteToFileWriter::new(path.join("default.log"))?),
+            },
         };
 
         Ok(Self { backend })

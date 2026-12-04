@@ -9,19 +9,19 @@ members = [
     "kinsight-proc-pid-parser",
     "kinsight-writer",
     "kinsight-parser",
-    # "proc-parser"
 ]
 
 [package]
-name = "kernelSight"
+name = "kernelinsight"
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 basic-toml = { version = "0.1.10", features = [] }
-libc = { version = "0.2.189", features = [] }
 rustix = { version = "1.1.6", features = ["thread", "time", "param", "net", "event", "process"] }
+signal-hook = { version = "0.4.4", features = [] }
+nvml-wrapper = { version = "0.13.0", features = [] }
 
 [build]
 rustflags = ["-C", "target-cpu=native"]
@@ -35,7 +35,6 @@ debug = true
 opt-level = 3
 
 [dependencies]
-# proc-parser = { path = "./proc-parser" }
 kinsight-common = { path = "./kinsight-common" }
 kinsight-parser = {path = "./kinsight-parser" }
 kinsight-writer = {path = "./kinsight-writer" }
@@ -43,6 +42,5 @@ kinsight-ebpf = {path = "./kinsight-ebpf" }
 kinsight-cgroups-v2 = {path = "./kinsight-cgroups-v2" }
 serde = { workspace = true }
 basic-toml = { workspace = true }
-libc = { workspace = true }
+signal-hook = { workspace = true }
 rustix = { workspace = true }
-signal-hook = "0.4.4"

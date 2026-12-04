@@ -20,13 +20,14 @@ pub fn start_message_writer<T>(
     receiver: Receiver<Arc<RwLock<T>>>,
     config: &Config,
     signaller: Arc<AtomicBool>,
+    file_slug: Option<&str>,
 ) -> Result<JoinHandle<()>>
 where
     T: Debug + Send + Sync + 'static,
 {
     // Construct the writer before spawning the thread so configuration and
     // file-opening failures can be returned synchronously to the caller.
-    let mut writer = Writer::new(config.writer_type.clone())?;
+    let mut writer = Writer::new(config.writer_type.clone(), file_slug)?;
 
     let thread_handle = thread::Builder::new()
         .name("KinsightMessageWriterThread".to_string())
@@ -48,7 +49,6 @@ where
 
                 let guard = match message.read() {
                     Ok(guard) => guard,
-
                     Err(error) => {
                         eprintln!("[WRITER] Dropping poisoned message: {error}");
                         continue;

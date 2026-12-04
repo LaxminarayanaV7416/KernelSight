@@ -176,8 +176,12 @@ pub fn kinsight_initializer(
         Receiver<Arc<RwLock<CgroupMetrics>>>,
     ) = initiate_mpsc_channel::<CgroupMetrics>();
 
-    let writer_thread_system_wide =
-        start_message_writer(receiver_system_wide, config, Arc::clone(&signaller))?;
+    let writer_thread_system_wide = start_message_writer(
+        receiver_system_wide,
+        config,
+        Arc::clone(&signaller),
+        Some("system_wide.log"),
+    )?;
     threads.push(writer_thread_system_wide);
 
     // system wide metrics collector will broadcast messges from the collector
@@ -217,8 +221,12 @@ pub fn kinsight_initializer(
     threads.push(sensors_thread);
 
     // pids writer thread
-    let pid_writer_thread =
-        start_message_writer(reciever_cpu_pids_writer, config, Arc::clone(&signaller))?;
+    let pid_writer_thread = start_message_writer(
+        reciever_cpu_pids_writer,
+        config,
+        Arc::clone(&signaller),
+        Some("pids.log"),
+    )?;
     threads.push(pid_writer_thread);
 
     let pid_threads = pids_orchestrator(
@@ -231,8 +239,12 @@ pub fn kinsight_initializer(
     threads.extend(pid_threads);
 
     // cgroups writer thread
-    let cgroup_writer_thread =
-        start_message_writer(reciever_cgroup_writer, config, Arc::clone(&signaller))?;
+    let cgroup_writer_thread = start_message_writer(
+        reciever_cgroup_writer,
+        config,
+        Arc::clone(&signaller),
+        Some("cgroups.log"),
+    )?;
     threads.push(cgroup_writer_thread);
 
     let cgroups_threads = cgroups_orchestrator(

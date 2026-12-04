@@ -1,5 +1,4 @@
-use crate::configs::config::Config;
-use crate::writer::writer_utils::{WriteGPUData, WriteGPUDataMsg};
+use kinsight_common::Config;
 use kinsight_common::{ProcParserError, Result, monotonic};
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enums::device::UsedGpuMemory;
@@ -22,25 +21,6 @@ pub struct GpuDeviceInfo {
     pub sm_count: u32,
     pub compute_capability_major: i32,
     pub compute_capability_minor: i32,
-}
-
-#[derive(Debug, Default, Clone)]
-pub struct GpuDeviceMessage {
-    pub timestamp: f64,
-    pub gpu_index: u32,
-    // Utilization
-    pub gpu_utilization_pct: u32,
-    pub memory_utilization_pct: u32,
-    // Memory
-    pub memory_used_bytes: u64,
-    pub memory_free_bytes: u64,
-    // Processes
-    pub compute_process_count: usize,
-    // detailed processes
-    pub pid: Option<u32>,
-    pub pid_memory_bytes: Option<u64>,
-    pub pid_sm_utilization_pct: Option<u32>,
-    pub pid_memory_utilization_pct: Option<u32>,
 }
 
 pub struct NvidiaGPUMetrics {
@@ -103,7 +83,7 @@ impl NvidiaGPUMetrics {
         transmitter_writer: &Sender<WriteGPUDataMsg>,
         signaller: Arc<AtomicBool>,
     ) -> Result<JoinHandle<()>> {
-        let global_heart_beat = Box::new(config.gpu_scan_heart_beat);
+        let global_heart_beat = Box::new(config.polling_rate);
         let nvml = match self.nvml.take() {
             Some(nvml) => nvml,
             None => {
