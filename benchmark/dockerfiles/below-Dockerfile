@@ -1,0 +1,58 @@
+# --- Stage 1: Build ---
+FROM rust:1-trixie as builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libbpf-dev \
+    bpftool \
+    clang \
+    llvm \
+    libnl-3-dev \
+    libnl-genl-3-dev \
+    iproute2 \
+    ca-certificates \
+    build-essential \
+    pkg-config \
+    libelf-dev \
+    zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy manifest files first to cache dependencies
+COPY Cargo.toml Cargo.lock ./
+
+# Copy the actual source code and build the application
+COPY below ./below
+
+RUN rustup component add rustfmt
+
+# build the file
+RUN cargo build --release
+
+# --- Stage 2: Runtime ---
+FROM debian:trixie
+
+# Avoid interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libbpf-dev \
+    bpftool \
+    clang \
+    llvm \
+    libnl-3-dev \
+    libnl-genl-3-dev \
+    iproute2 \
+    ca-certificates \
+    build-essential \
+    pkg-config \
+    libelf-dev \
+    zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+RUN mkdir -p /var/log/below/store
+
+# Replace 'my-rust-app' with the actual package name from your Cargo.toml
+COPY --from=builder /app/target/release/ /app/

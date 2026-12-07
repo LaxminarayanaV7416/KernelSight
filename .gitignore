@@ -4,3 +4,6 @@ linux-7*
 *.csv
 *.parquet
 target/
+below/
+*.raw
+*.log

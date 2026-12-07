@@ -28,9 +28,9 @@ WORKDIR /src
 # Set kernel version (can be overridden with --build-arg KERNEL_VERSION=x.y.z)
 ARG KERNEL_VERSION=7.3.8
 
-COPY ./benchmark/linux-${KERNEL_VERSION} linux-${KERNEL_VERSION}
+COPY ./linux-${KERNEL_VERSION} linux-${KERNEL_VERSION}
 
-COPY ./benchmark/linux-kernel.sh linux-${KERNEL_VERSION}/linux-kernel.sh
+COPY ./linux-kernel.sh linux-${KERNEL_VERSION}/linux-kernel.sh
 
 WORKDIR /src/linux-${KERNEL_VERSION}
 

@@ -1,0 +1,31 @@
+FROM debian:bookworm-slim
+
+# Avoid interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libbpf-dev \
+    bpftool \
+    clang \
+    llvm \
+    libnl-3-dev \
+    libnl-genl-3-dev \
+    iproute2 \
+    ca-certificates \
+    build-essential \
+    pkg-config \
+    libelf-dev \
+    zlib1g-dev \
+    atop \
+    acct \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+# Ensure the log and accounting directories exist
+RUN mkdir -p /var/log/atop /var/run/pacct_shadow.d
+
+# Add an entrypoint script to start process accounting before the main command
+COPY atop-entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
