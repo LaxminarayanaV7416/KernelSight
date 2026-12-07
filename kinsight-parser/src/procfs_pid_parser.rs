@@ -240,6 +240,16 @@ impl PidsProcFS {
             message.runqueue_wait_time = values.time_waiting;
             message.timeslices = values.timeslices_run_count;
         }
+        for (cached, output) in [
+            (&pid_reader.cmdline, &mut message.cmdline),
+            (&pid_reader.comm, &mut message.comm),
+            (&pid_reader.cgroup, &mut message.cgroup),
+        ] {
+            let Ok(value) = cached.lock() else {
+                return false;
+            };
+            output.clone_from(&*value);
+        }
         true
     }
 }

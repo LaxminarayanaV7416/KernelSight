@@ -56,7 +56,7 @@ pub fn procfs_scrapper_sensor(
                 // }
                 std::mem::swap(&mut prev_scrapper_state, &mut current_scrapper_state);
                 current_scrapper_state.clear();
-                thread::sleep(Duration::from_millis(global_heart_beat));
+                thread::sleep(Duration::from_millis(100));
             }
         })
         .map_err(|_| {

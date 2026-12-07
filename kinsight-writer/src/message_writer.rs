@@ -17,8 +17,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 const BATCH_ROWS: usize = 8_192;
-const MAX_BATCH_AGE: Duration = Duration::from_secs(5);
-const RECEIVE_TICK: Duration = Duration::from_millis(100);
+const MAX_BATCH_AGE: Duration = Duration::from_secs(300);
+const RECEIVE_TICK: Duration = Duration::from_millis(1000);
 
 fn start_parquet_writer<T>(
     receiver: Receiver<Arc<RwLock<T>>>,

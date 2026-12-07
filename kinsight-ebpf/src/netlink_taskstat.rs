@@ -133,78 +133,6 @@ impl<'a> Iterator for Messages<'a> {
     }
 }
 
-// #[derive(Debug)]
-// pub struct TaskStats<'a> {
-//     pub version: u16,
-//     pub time: f64,
-//     pub comm: &'a str,
-// }
-//
-// impl<'a> TaskStats<'a> {
-//     pub fn parse(
-//         data: &'a [u8],
-//         slot: Option<Arc<RwLock<CpuPIDMetrics>>>,
-//     ) -> Option<Arc<RwLock<CpuPIDMetrics>>> {
-//         // Fields through involuntary_context_switches require bytes through 288.
-//         if data.len() < 288 {
-//             return None;
-//         }
-//         let version = read_u16(data, 0);
-//         if version >= 10 && data.len() < 352 {
-//             return None;
-//         }
-//         if version >= 12 && data.len() < 372 {
-//             return None;
-//         }
-//         let comm_bytes = data.get(80..112)?;
-//         let comm_len = comm_bytes
-//             .iter()
-//             .position(|&x| x == 0)
-//             .unwrap_or(comm_bytes.len());
-//
-//         let comm = std::str::from_utf8(&comm_bytes[..comm_len]).unwrap_or("<non-UTF8>");
-//
-//         match slot {
-//             Some(pool_slot) => match pool_slot.write() {
-//                 Ok(mut message) => {
-//                     message.pid = read_u32(data, 128) as u64;
-//                     message.time = monotonic();
-//                     message.time_delta = 0.0;
-//                     message.ppid = read_u32(data, 132) as u64;
-//                     message.process_state = 'X';
-//                     message.user_cpu_time = read_u64(data, 152);
-//                     message.system_cpu_time = read_u64(data, 160);
-//                     message.total_cpu_time = message.user_cpu_time + message.system_cpu_time;
-//                     message.num_threads = 0;
-//                     message.voluntary_ctxt = read_u64(data, 272);
-//                     message.non_voluntary_ctxt = read_u64(data, 280);
-//                     message.ctxt_switch_time_delta = 0;
-//                     message.minor_page_fault = read_u64(data, 168);
-//                     message.major_page_fault = read_u64(data, 176);
-//                     message.scheduling_runtime = 0;
-//                     message.runqueue_wait_time = read_u64(data, 24);
-//                     message.timeslices = 0;
-//                     message.last_cpu_used = 0;
-//                     message.scheduling_policy = 0;
-//                     message.cpu_affinity = 0;
-//                     message.process_start_time = if version >= 10 {
-//                         read_u64(data, 344)
-//                     } else {
-//                         read_u32(data, 136) as u64
-//                     };
-//                     message.total_program_size = 0;
-//                     message.resident_set_size = read_u64(data, 200);
-//                     message.shared_data = 0;
-//                     message.cgroup = "".to_string();
-//                     message.comm = comm.to_string();
-//                     message.cmdline = "".to_string();
-//                 }
-//             },
-//             None => (),
-//         }
-//     }
-// }
-
 fn fill_taskstats_metrics(pid: u32, data: &[u8], message: &mut CpuPIDMetrics) -> bool {
     if data.len() < 288 {
         return false;
@@ -217,13 +145,12 @@ fn fill_taskstats_metrics(pid: u32, data: &[u8], message: &mut CpuPIDMetrics) ->
     let comm = std::str::from_utf8(&comm[..end]).unwrap_or("<non-UTF8>");
 
     // CpuPIDMetrics uses /proc clock ticks; TASKSTATS reports microseconds.
-    let to_ticks = |micros: u64| {
-        ((u128::from(micros) * u128::from(*kinsight_common::CPU_HZ)) / 1_000_000)
-            .min(u128::from(u64::MAX)) as u64
-    };
-    let user_cpu_time = to_ticks(read_u64(data, 152));
-    let system_cpu_time = to_ticks(read_u64(data, 160));
-
+    // let to_ticks = |micros: u64| {
+    //     ((u128::from(micros) * u128::from(*kinsight_common::CPU_HZ)) / 1_000_000)
+    //         .min(u128::from(u64::MAX)) as u64
+    // };
+    let user_cpu_time = read_u64(data, 152);
+    let system_cpu_time = read_u64(data, 160);
     // Reuse the command string allocation and reset fields not supplied by TASKSTATS.
     let mut name = std::mem::take(&mut message.comm);
     name.clear();

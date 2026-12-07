@@ -45,12 +45,15 @@ fn create_socket() -> Result<OwnedFd> {
         SocketFlags::CLOEXEC,
         Some(netlink::CONNECTOR),
     )
-    .map_err(|_| ProcParserError::NetLinkError("NetLink Socket subscription Error".to_string()))?;
+    .map_err(|_| {
+        ProcParserError::NetLinkError("[NETLINK] NetLink Socket subscription Error".to_string())
+    })?;
     // Port ID = 0: kernel assigns an available local port ID.
     // Groups = 1: subscribe to process connector multicast group.
     let local_addr = SocketAddrNetlink::new(0, CN_IDX_PROC);
-    net::bind(&socket, &local_addr)
-        .map_err(|_| ProcParserError::NetLinkError("NetLink Socket binding Error".to_string()))?;
+    net::bind(&socket, &local_addr).map_err(|_| {
+        ProcParserError::NetLinkError("[NETLINK] NetLink Socket binding Error".to_string())
+    })?;
     Ok(socket)
 }
 
@@ -89,7 +92,7 @@ fn subscribe(socket: &OwnedFd) -> bool {
     let kernel_addr = SocketAddrNetlink::new(0, 0);
     match net::sendto(socket, &message, SendFlags::empty(), &kernel_addr).map_err(|_| {
         ProcParserError::NetLinkError(
-            "Netlink Socket subscrption Message sending error".to_string(),
+            "[NETLINK] Netlink Socket subscrption Message sending error".to_string(),
         )
     }) {
         Ok(_) => true,
@@ -116,7 +119,7 @@ fn process_event(event: &[u8], transmitter: &Sender<PIDActions>) {
 
             if error != 0 {
                 let err_no = Errno::from_raw_os_error(error as i32);
-                println!("Event Match Error Number: {}", err_no);
+                println!("[NETLINK] Event Match Error Number: {}", err_no);
             } else {
                 println!("[NETLINK] Subscription acknowledged");
             }
@@ -189,7 +192,7 @@ fn parse_messages(buffer: &[u8], transmitter: &Sender<PIDActions>) {
 
                 if error < 0 {
                     let er_no = Errno::from_raw_os_error(error);
-                    println!("Event Message prsing Error Number: {er_no}");
+                    println!("[NETLINK] Event Message prsing Error Number: {er_no}");
                 }
             }
         } else if payload.len() >= CNMSG_HDR_LEN {

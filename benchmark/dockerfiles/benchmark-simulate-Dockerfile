@@ -1,0 +1,29 @@
+# --- Stage 1: Build ---
+FROM rust:slim-bookworm AS builder
+
+WORKDIR /app
+
+# Copy manifest files first to cache dependencies
+COPY Cargo.toml Cargo.lock ./
+
+# Copy the actual source code and build the application
+COPY src ./src
+
+# build the file
+RUN cargo build --release
+
+# build the simulate program
+RUN rustc src/simulate.rs -o src/simulate.exe
+
+# --- Stage 2: Runtime ---
+FROM debian:bookworm-slim
+
+# Avoid interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+WORKDIR /app
+
+# Replace 'my-rust-app' with the actual package name from your Cargo.toml
+COPY --from=builder /app/target/release/benchmark /app/benchmark
+COPY --from=builder /app/src/simulate.exe /app/simulate.exe
+

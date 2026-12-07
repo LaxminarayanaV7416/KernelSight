@@ -1,1 +1,6 @@
 /target
+metrics*
+linux-7*
+*.csv
+*.parquet
+target/

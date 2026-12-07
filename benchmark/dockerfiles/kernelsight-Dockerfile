@@ -1,0 +1,43 @@
+# --- Stage 1: Build ---
+FROM rust:slim-bookworm AS builder
+
+WORKDIR /app
+
+# Copy manifest files first to cache dependencies
+COPY Cargo.toml Cargo.lock ./
+
+# Copy the actual source code and build the application
+COPY src ./src
+COPY kinsight-cgroups-v2 ./kinsight-cgroups-v2
+COPY kinsight-common ./kinsight-common
+COPY kinsight-ebpf ./kinsight-ebpf
+COPY kinsight-gpu-parser ./kinsight-gpu-parser
+COPY kinsight-parser ./kinsight-parser
+COPY kinsight-proc-parser ./kinsight-proc-parser
+COPY kinsight-proc-pid-parser ./kinsight-proc-pid-parser
+COPY kinsight-writer ./kinsight-writer
+COPY config.toml ./config.toml
+
+# build the file
+RUN cargo build --release
+
+# --- Stage 2: Runtime ---
+FROM debian:bookworm-slim
+
+# Avoid interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install eBPF libraries, Netlink (for taskstats), and basic debugging tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libbpf-dev \
+    bpftool \
+    libnl-3-dev \
+    libnl-genl-3-dev \
+    iproute2 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Replace 'my-rust-app' with the actual package name from your Cargo.toml
+COPY --from=builder /app/target/release/kernelinsight /app/kernelinsight
