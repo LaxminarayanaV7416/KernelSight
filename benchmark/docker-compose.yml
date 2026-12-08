@@ -23,7 +23,7 @@ services:
         target: /app/config.toml
         type: bind
         read_only: true
-      - source: ../results
+      - source: ./results
         target: /app/metrics
         type: bind
         read_only: false
@@ -90,6 +90,10 @@ services:
       - SYS_RESOURCE # Increase RLIMIT_MEMLOCK for eBPF maps (older kernels)
       - SYS_PTRACE   # Read process info across host PIDs
     volumes:
+      - source: ./pids
+        target: /app/pids.csv
+        type: bind
+        read_only: false
       # Required to pin eBPF maps and programs
       - /sys/fs/bpf:/sys/fs/bpf:rw
       # Required for tracepoints, kprobes, and BTF (/sys/kernel/btf/vmlinux)

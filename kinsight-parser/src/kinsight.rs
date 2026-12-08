@@ -144,7 +144,7 @@ pub fn taskstats_orchestrator(
     config: &LazyLock<Box<Config>>,
     transmitter: Sender<Arc<RwLock<CpuPIDMetrics>>>,
 ) -> Result<JoinHandle<()>> {
-    let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(config.message_pool as usize);
+    let message_pool: MessagePool<CpuPIDMetrics> = MessagePool::new(1024 as usize);
     let listen =
         TaskStatsListener::new(Arc::clone(&signaller), &message_pool, transmitter.clone())?;
     listen.listen(Arc::clone(&signaller), message_pool, transmitter.clone())

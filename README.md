@@ -37,6 +37,7 @@ sudo ./target/release/below record --retain-for-s 604800 --compress
 sudo ./target/release/below dump system -b "13:27:00" -O csv -o system.csv
 sudo ./target/release/below dump process -b "13:27:00" -O csv -o process.csv
 
+sudo ./target/release/below dump process -b "00:00:00" -O csv -o process.csv --everything
 
 sudo systemctl start atopacct
 # Capture at 1-second intervals for 60 seconds (adjust sample count to match your run duration)
@@ -64,7 +65,7 @@ BEGIN {
     # $1=label, $2=host, $3=epoch, $4=date, $5=time, $6=interval, $7=PID, $8=(name), $9=state,
     # $10=ticks_per_sec, $11=utime, $12=stime, $13=nice, $14=prio, $15=rtprio, $16=policy, $17=curcpu, $18=sleepavg
     gsub(/[()]/, "", $8);
-    print $1, $2, $3, $4, $5, $6, $7, $8, $9, "utime=" $11 ";stime=" $12 ";cpu=" $17
+    print $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, "utime=" $11 ";stime=" $12 ";cpu=" $17, $13, $14, $15, $16, $18
 }' > ./atopprocesses.csv
 
 
