@@ -1,4 +1,14 @@
-is_root = true # 1 means true, 0 means false
-heartbeat = "100" # in hz 
+polling_rate = 1000
+message_pool = 10
+# For Tui or ConsoleLog:
+# [writer_type]
+# writer_type = "consolelog" # or "consolelog"
 
-[proc_root_folders]
+# OR for WriteToFile:
+# [writer_type]
+# writer_type = "writetofile"
+# path = "/tmp/kernelinsight"
+
+[writer_type]
+writer_type = "parquet"
+path = "./metrics"

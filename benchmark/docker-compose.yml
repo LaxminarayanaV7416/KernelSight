@@ -1,0 +1,179 @@
+services:
+  # Main application service
+  kernelinsight:
+    build:
+      context: ../
+      dockerfile: ./benchmark/dockerfiles/kernelsight-Dockerfile
+    container_name: kernelinsight
+    restart: unless-stopped
+    # Required for taskstats to see host-wide PIDs and cgroups
+    pid: "host"
+    cgroup: "host"
+    # Often required for network-related eBPF programs (XDP / TC)
+    network_mode: "host"
+    # Grant granular capabilities instead of full privileged: true
+    cap_add:
+      - BPF          # Load and run eBPF programs (Linux 5.8+)
+      - PERFMON      # Attach eBPF to perf events / tracepoints (Linux 5.8+)
+      - NET_ADMIN    # Required for taskstats Netlink sockets & network eBPF
+      - SYS_RESOURCE # Increase RLIMIT_MEMLOCK for eBPF maps (older kernels)
+      - SYS_PTRACE   # Read process info across host PIDs
+    volumes:
+      - source: ../config.toml
+        target: /app/config.toml
+        type: bind
+        read_only: true
+      - source: ./results
+        target: /app/metrics
+        type: bind
+        read_only: false
+      # Required to pin eBPF maps and programs
+      - /sys/fs/bpf:/sys/fs/bpf:rw
+      # Required for tracepoints, kprobes, and BTF (/sys/kernel/btf/vmlinux)
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      # Ensure sufficient locked memory for eBPF maps
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    command: "/app/kernelinsight"
+
+  # Main application service
+  linux-kernel:
+    build:
+      context: .
+      dockerfile: ./dockerfiles/linux-kernel-Dockerfile
+    container_name: linux-kernel
+    restart: unless-stopped
+    # Required for taskstats to see host-wide PIDs and cgroups
+    pid: "host"
+    cgroup: "host"
+    # Often required for network-related eBPF programs (XDP / TC)
+    network_mode: "host"
+    # Grant granular capabilities instead of full privileged: true
+    cap_add:
+      - BPF          # Load and run eBPF programs (Linux 5.8+)
+      - PERFMON      # Attach eBPF to perf events / tracepoints (Linux 5.8+)
+      - NET_ADMIN    # Required for taskstats Netlink sockets & network eBPF
+      - SYS_RESOURCE # Increase RLIMIT_MEMLOCK for eBPF maps (older kernels)
+      - SYS_PTRACE   # Read process info across host PIDs
+    volumes:
+      # Required to pin eBPF maps and programs
+      - /sys/fs/bpf:/sys/fs/bpf:rw
+      # Required for tracepoints, kprobes, and BTF (/sys/kernel/btf/vmlinux)
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      # Ensure sufficient locked memory for eBPF maps
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    command: "./linux-kernel.sh"
+
+  benchmark-simulate:
+    build:
+      context: .
+      dockerfile: ./dockerfiles/benchmark-simulate-Dockerfile
+    container_name: benchmark-simulate
+    restart: "no"
+    # Required for taskstats to see host-wide PIDs and cgroups
+    pid: "host"
+    cgroup: "host"
+    # Often required for network-related eBPF programs (XDP / TC)
+    network_mode: "host"
+    # Grant granular capabilities instead of full privileged: true
+    cap_add:
+      - BPF          # Load and run eBPF programs (Linux 5.8+)
+      - PERFMON      # Attach eBPF to perf events / tracepoints (Linux 5.8+)
+      - NET_ADMIN    # Required for taskstats Netlink sockets & network eBPF
+      - SYS_RESOURCE # Increase RLIMIT_MEMLOCK for eBPF maps (older kernels)
+      - SYS_PTRACE   # Read process info across host PIDs
+    volumes:
+      - source: ./pids
+        target: /app/pids.csv
+        type: bind
+        read_only: false
+      # Required to pin eBPF maps and programs
+      - /sys/fs/bpf:/sys/fs/bpf:rw
+      # Required for tracepoints, kprobes, and BTF (/sys/kernel/btf/vmlinux)
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      # Ensure sufficient locked memory for eBPF maps
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    command: "/app/benchmark"
+
+  below:
+    build:
+      context: ./below
+      dockerfile: ../dockerfiles/below-Dockerfile
+    container_name: below
+    restart: "no"
+    # Required for taskstats to see host-wide PIDs and cgroups
+    pid: "host"
+    cgroup: "host"
+    # Often required for network-related eBPF programs (XDP / TC)
+    network_mode: "host"
+    # Grant granular capabilities instead of full privileged: true
+    cap_add:
+      - BPF          # Load and run eBPF programs (Linux 5.8+)
+      - PERFMON      # Attach eBPF to perf events / tracepoints (Linux 5.8+)
+      - NET_ADMIN    # Required for taskstats Netlink sockets & network eBPF
+      - SYS_RESOURCE # Increase RLIMIT_MEMLOCK for eBPF maps (older kernels)
+      - SYS_PTRACE   # Read process info across host PIDs
+    volumes:
+      - source: ./below_metrics
+        target: /tmp
+        type: bind
+        read_only: false
+      # Required to pin eBPF maps and programs
+      - /sys/fs/bpf:/sys/fs/bpf:rw
+      # Required for tracepoints, kprobes, and BTF (/sys/kernel/btf/vmlinux)
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      # Ensure sufficient locked memory for eBPF maps
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    command: "/app/below record --retain-for-s 604800 --compress"
+
+  atop:
+    build:
+      context: .
+      dockerfile: ./dockerfiles/atop-Dockerfile
+    container_name: atop
+    restart: "no"
+    # Required for taskstats to see host-wide PIDs and cgroups
+    pid: "host"
+    cgroup: "host"
+    # Often required for network-related eBPF programs (XDP / TC)
+    network_mode: "host"
+    # Grant granular capabilities instead of full privileged: true
+    cap_add:
+      - BPF          # Load and run eBPF programs (Linux 5.8+)
+      - PERFMON      # Attach eBPF to perf events / tracepoints (Linux 5.8+)
+      - NET_ADMIN    # Required for taskstats Netlink sockets & network eBPF
+      - SYS_RESOURCE # Increase RLIMIT_MEMLOCK for eBPF maps (older kernels)
+      - SYS_PTRACE   # Read process info across host PIDs
+      - SYS_PACCT
+      - SYS_ADMIN
+    volumes:
+      - source: ./atop_metrics
+        target: /tmp
+        type: bind
+        read_only: false
+      # Required to pin eBPF maps and programs
+      - /sys/fs/bpf:/sys/fs/bpf:rw
+      # Required for tracepoints, kprobes, and BTF (/sys/kernel/btf/vmlinux)
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      # Ensure sufficient locked memory for eBPF maps
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    command: "atop -w /tmp/shortlived.raw 1 60"

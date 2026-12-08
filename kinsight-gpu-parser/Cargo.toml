@@ -1,0 +1,9 @@
+[package]
+name = "kinsight-gpu-parser"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+kinsight-common = {path = "../kinsight-common"}
+kinsight-writer = {path = "../kinsight-writer"}
+nvml-wrapper.workspace = true

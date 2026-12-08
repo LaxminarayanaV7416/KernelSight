@@ -1,0 +1,64 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{1}{section.1}\protected@file@percent }
+\newlabel{sec:intro}{{1}{1}{Introduction}{section.1}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Process observability through kernel push and pull interfaces. Events report transitions; queries return resource footprints. Access restrictions, event delivery, and the receiver's processing rate constrain what reaches the report. The diagram illustrates the design space, not events that KernelInsight necessarily receives.}}{2}{figure.1}\protected@file@percent }
+\newlabel{fig:monitoring-overview}{{1}{2}{Process observability through kernel push and pull interfaces. Events report transitions; queries return resource footprints. Access restrictions, event delivery, and the receiver's processing rate constrain what reaches the report. The diagram illustrates the design space, not events that KernelInsight necessarily receives}{figure.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {2}The Observability--Cost Trade-off}{2}{section.2}\protected@file@percent }
+\newlabel{sec:tradeoff}{{2}{2}{The Observability--Cost Trade-off}{section.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Could a receiver keep up?}{2}{subsection.2.1}\protected@file@percent }
+\citation{procfs}
+\citation{procfs,schedstats}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces A process can start and exit between polls. A delivered start notice still cannot recover live metrics if the monitor handles it after exit. Exit accounting can preserve selected totals, not a resource history.}}{3}{figure.2}\protected@file@percent }
+\newlabel{fig:observation-gap}{{2}{3}{A process can start and exit between polls. A delivered start notice still cannot recover live metrics if the monitor handles it after exit. Exit accounting can preserve selected totals, not a resource history}{figure.2}{}}
+\@writefile{toc}{\contentsline {paragraph}{Discovery is not measurement.}{3}{section*.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Completeness depends on the question.}{3}{section*.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Cost follows both reads and bursts.}{3}{section*.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces KernelInsight's collection paths and their limits. Privilege refers to the subscriptions used in our evaluation, not to every use of Netlink.}}{3}{table.1}\protected@file@percent }
+\newlabel{tab:collection-paths}{{1}{3}{KernelInsight's collection paths and their limits. Privilege refers to the subscriptions used in our evaluation, not to every use of Netlink}{table.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}What Linux exposes}{3}{subsection.2.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}KernelInsight Design}{3}{section.3}\protected@file@percent }
+\newlabel{sec:design}{{3}{3}{KernelInsight Design}{section.3}{}}
+\@writefile{toc}{\contentsline {paragraph}{Discovering live processes.}{3}{section*.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Sampling resource state.}{3}{section*.5}\protected@file@percent }
+\citation{taskstats}
+\citation{atop}
+\citation{below}
+\@writefile{toc}{\contentsline {paragraph}{Preserving exit totals.}{4}{section*.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Operating without administrator privileges.}{4}{section*.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Bounding collection work.}{4}{section*.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {4}Evaluation}{4}{section.4}\protected@file@percent }
+\newlabel{sec:evaluation}{{4}{4}{Evaluation}{section.4}{}}
+\@writefile{toc}{\contentsline {paragraph}{Setup.}{4}{section*.9}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Distinct \texttt  {simulate.exe} PIDs in the exported benchmark data. The scale keeps both small counts and zero visible. The comparison is between separate runs; 100{,}000 is the requested launch count.}}{4}{figure.3}\protected@file@percent }
+\newlabel{fig:benchmark-pids}{{3}{4}{Distinct \texttt {simulate.exe} PIDs in the exported benchmark data. The scale keeps both small counts and zero visible. The comparison is between separate runs; 100{,}000 is the requested launch count}{figure.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}RQ1: What can a user observe without elevated privileges?}{4}{subsection.4.1}\protected@file@percent }
+\citation{below}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Distinct benchmark PIDs in KernelInsight's live and exit paths. The live and exit columns overlap in the privileged run.}}{5}{table.2}\protected@file@percent }
+\newlabel{tab:benchmark-paths}{{2}{5}{Distinct benchmark PIDs in KernelInsight's live and exit paths. The live and exit columns overlap in the privileged run}{table.2}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Exit records received by KernelInsight during the privileged benchmark, grouped in 100~ms bins. The timestamp is taken by the receiver, not at process creation or exact termination.}}{5}{figure.4}\protected@file@percent }
+\newlabel{fig:receipt-burst}{{4}{5}{Exit records received by KernelInsight during the privileged benchmark, grouped in 100~ms bins. The timestamp is taken by the receiver, not at process creation or exact termination}{figure.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}RQ2: What does exit accounting add to live sampling?}{5}{subsection.4.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}RQ3: What does each export retain during a kernel build?}{5}{subsection.4.3}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces Distribution of recorded lifetime runnable wait for the 100{,}000 privileged benchmark exit records. The distribution includes reported zero values.}}{5}{figure.5}\protected@file@percent }
+\newlabel{fig:exit-wait}{{5}{5}{Distribution of recorded lifetime runnable wait for the 100{,}000 privileged benchmark exit records. The distribution includes reported zero values}{figure.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Distinct PIDs in the kernel-build exports, including background processes. The privileged span is the interval between the first and last exported timestamps, not build duration.}}{5}{table.3}\protected@file@percent }
+\newlabel{tab:build-coverage}{{3}{5}{Distinct PIDs in the kernel-build exports, including background processes. The privileged span is the interval between the first and last exported timestamps, not build duration}{table.3}{}}
+\@writefile{toc}{\contentsline {paragraph}{Why the Below export contains fewer processes.}{5}{section*.10}\protected@file@percent }
+\bibcite{procfs}{1}
+\bibcite{schedstats}{2}
+\bibcite{taskstats}{3}
+\bibcite{atop}{4}
+\bibcite{below}{5}
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces Resident memory across the live processes observed in each privileged build export. Time is relative to each export, so Below's single point is not synchronized with the KernelInsight curve. An absent trace does not mean zero memory.}}{6}{figure.6}\protected@file@percent }
+\newlabel{fig:build-rss}{{6}{6}{Resident memory across the live processes observed in each privileged build export. Time is relative to each export, so Below's single point is not synchronized with the KernelInsight curve. An absent trace does not mean zero memory}{figure.6}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Named monitor process RSS in MiB during the privileged runs. Parentheses give the number of live RSS samples. These values are process measurements, not whole-monitor overhead.}}{6}{table.4}\protected@file@percent }
+\newlabel{tab:monitor-rss}{{4}{6}{Named monitor process RSS in MiB during the privileged runs. Parentheses give the number of live RSS samples. These values are process measurements, not whole-monitor overhead}{table.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}RQ4: What can these runs tell us about monitoring footprint?}{6}{subsection.4.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}Measuring the Operating Point}{6}{section.5}\protected@file@percent }
+\newlabel{sec:operating-point}{{5}{6}{Measuring the Operating Point}{section.5}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Conclusion}{6}{section.6}\protected@file@percent }
+\newlabel{sec:conclusion}{{6}{6}{Conclusion}{section.6}{}}
+\gdef \@abspage@last{6}
