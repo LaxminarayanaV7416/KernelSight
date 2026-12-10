@@ -1,0 +1,486 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Template for USENIX papers.
+%
+% History:
+%
+% - TEMPLATE for Usenix papers, specifically to meet requirements of
+%   USENIX '05. originally a template for producing IEEE-format
+%   articles using LaTeX. written by Matthew Ward, CS Department,
+%   Worcester Polytechnic Institute. adapted by David Beazley for his
+%   excellent SWIG paper in Proceedings, Tcl 96. turned into a
+%   smartass generic template by De Clarke, with thanks to both the
+%   above pioneers. Use at your own risk. Complaints to /dev/null.
+%   Make it two column with no page numbering, default is 10 point.
+%
+% - Munged by Fred Douglis <douglis@research.att.com> 10/97 to
+%   separate the .sty file from the LaTeX source template, so that
+%   people can more easily include the .sty file into an existing
+%   document. Also changed to more closely follow the style guidelines
+%   as represented by the Word sample file.
+%
+% - Note that since 2010, USENIX does not require endnotes. If you
+%   want foot of page notes, don't include the endnotes package in the
+%   usepackage command, below.
+% - This version uses the latex2e styles, not the very ancient 2.09
+%   stuff.
+%
+% - Updated July 2018: Text block size changed from 6.5" to 7"
+%
+% - Updated Dec 2018 for ATC'19:
+%
+%   * Revised text to pass HotCRP's auto-formatting check, with
+%     hotcrp.settings.submission_form.body_font_size=10pt, and
+%     hotcrp.settings.submission_form.line_height=12pt
+%
+%   * Switched from \endnote-s to \footnote-s to match Usenix's policy.
+%
+%   * \section* => \begin{abstract} ... \end{abstract}
+%
+%   * Make template self-contained in terms of bibtex entires, to allow
+%     this file to be compiled. (And changing refs style to 'plain'.)
+%
+%   * Make template self-contained in terms of figures, to
+%     allow this file to be compiled.
+%
+%   * Added packages for hyperref, embedding fonts, and improving
+%     appearance.
+%
+%   * Removed outdated text.
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass[letterpaper,twocolumn,10pt]{article}
+% \include{usenix_style}
+\usepackage{usenix_style}
+
+% to be able to draw some self-contained figs
+\usepackage{tikz}
+\usepackage{amsmath}
+\usepackage{graphicx}
+
+
+%-------------------------------------------------------------------------------
+\begin{document}
+%-------------------------------------------------------------------------------
+
+%don't want date printed
+\date{}
+
+% make title bold and 14 pt font (Latex default is non-bold, 16 pt)
+\title{\Large \bf Rethinking Process Observability From Life-cycle Events to Resource Footprints}
+
+% for single author (just remove % characters)
+\author{
+{\rm Laxminarayana Vadnala}\\
+University of Notre Dame
+\and
+{\rm Douglas Thain}\\
+University of Notre Dame
+% copy the following lines to add more authors
+% \and
+% {\rm Name}\\
+%Name Institution
+} % end author
+
+\author{}
+\maketitle
+
+%-------------------------------------------------------------------------------
+\begin{abstract}
+%-------------------------------------------------------------------------------
+% Modern computing systems rely on continuous resource monitoring to understand any application behavior, diagnose performance bottlenecks, and efficiently manage system resources. However, existing Linux monitoring systems face a fundamental trade-off between temporal process resolution, observability incompleteness, and monitoring interference with applications. Periodic polling fails to capture short-lived processes and resource behavior, on other hand increasing periodic polling frequency introduces additional computational overhead of interfering with applications. Event-driven mechanisms improve process discovery but cannot guarantee the acquisition of resource metrics before process termination.
+
+% We present KernelInsight, a lightweight Linux monitoring framework designed to capture process-level observability while minimizing monitoring-induced interference. KernelInsight combines efficient ProcFS acquisition, cgroup event notifications, and kernel-generated process lifecycle events through Netlink within a unified monitoring architecture. Its design explores both user-space and kernel-space mechanisms of monitoring which includes lifetime-aware metric acquisition and selective sampling to prioritize transient and otherwise irrecoverable process information.
+
+% Our evaluation characterizes the limitations of existing monitoring mechanisms under varying process lifetimes, process creation rates, system loads, and sampling frequencies. Using workloads comprising over 100,000 processes that represent computational applications, we investigate process discovery latency, metric completeness, resource attribution accuracy, monitoring overhead, and application-level performance interference. Through this study, KernelInsight aims to establish a systematic understanding of the relationship between monitoring cost and observable fidelity, enabling high-resolution resource monitoring without substantially compromising the performance of monitored workloads.
+
+Understanding the life-cycle and resource footprint of processes is fundamental to characterizing application behavior, diagnosing performance bottlenecks, and managing computational resources. The operating system kernel serves as the primary source of this information, maintaining process life-cycle events and resource accounting information, including CPU consumption, memory utilization, and I/O activity. While discrete life-cycle transitions, such as process creation and termination, can be communicated through event notifications, continuously reporting changes in resource consumption can generate an overwhelming volume of events, potentially actively consuming resources to process these massive events. On other hand existing resource monitoring systems rely predominantly on periodic sampling, introducing a fundamental trade-off between temporal resolution, information completeness, and monitoring-induced interference.
+
+In this work, we investigate how event-driven notifications and periodic resource acquisition can be combined to improve the completeness and timeliness of process-level observability while minimizing computational overhead. Our approach explores process life-cycle notifications to guide targeted resource acquisition, complementing periodic sampling with event-driven collection to capture transient and otherwise short lived process information. We systematically characterize the limitations of individual acquisition mechanisms, investigate their complementary properties, and explore resource-aware acquisition strategies that adapt to process lifetimes, creation rates, and monitoring costs.
+
+We evaluate these mechanism using controlled workloads comprising over 100,000 processes with diverse lifetimes and resource consumption patterns, alongside representative computational applications. Our evaluation examines process discovery latency, resource footprint completeness, attribution accuracy, sampling resolution, and monitoring-induced application interference. Through this study, we seek to establish the fundamental relationships between process dynamics, information acquisition mechanisms, and monitoring costs, and develop an efficient approach to high-fidelity process observability.
+
+\end{abstract}
+
+\begin{figure*}[t]
+  \centering
+  % Cropped render of osdi.pdf; clipping the PDF retains its local-path footer as extractable text.
+  \includegraphics[width=0.62\textwidth]{osdi-anonymous.png}
+  \caption{Process observability through kernel push and pull interfaces. Events report transitions; queries return resource footprints. Access restrictions, event delivery, and the receiver's processing rate constrain what reaches the report. The diagram illustrates the design space, not events that KernelInsight necessarily receives.}
+  \label{fig:monitoring-overview}
+\end{figure*}
+
+\section{Introduction}
+\label{sec:intro}
+
+Ideally, an operating system would answer a performance question directly: Which processes ran, what did they consume, and when did they consume it? The kernel is the natural place to account for this activity, but accounting for an action and delivering a useful measurement of it are different jobs. The kernel may know that a process exited or how much CPU time it accumulated without retaining the history needed to explain when that CPU time was spent. A monitor, meanwhile, must collect enough information to answer questions that may not be known when the workload runs.
+
+Even an operating system that offers both life-cycle notifications and resource counters cannot make those two sources interchangeable. A creation notification says that a process exists or existed; it does not say what the process will consume. By the time the monitor acts on that notification, the process may already have exited and its live counters may no longer be readable. A final accounting record can preserve a CPU total, but it cannot reconstruct a memory spike the monitor never sampled. And even when the kernel emits the right record, a burst can overrun a finite delivery or collection queue. The problem is not just deciding what to expose. It is deciding what to preserve, and at what cost, before the information disappears.
+
+One response is to sample more often. This narrows the gap between observations but also makes the monitor do more work, including reads of processes whose counters have barely changed. Another is to report more changes as events. That shifts work to the event path and can concentrate it precisely when the workload is busiest. In either case, a monitor competes with the workload for CPU time, memory, and I/O. Our goal is to find operating points that preserve the information needed for diagnosis without paying to record every change. The right operating point depends on what information matters and how quickly the workload produces it.
+
+We study this trade-off with \emph{KernelInsight}, a process monitor that combines life-cycle notifications, periodic resource snapshots, and exit accounting where available. We evaluate it both with and without administrative privileges: a monitor should remain useful to someone who can run a job but cannot administer the machine. A short-lived workload exposes a sharp distinction between the measurement paths. In the privileged run, KernelInsight exported exit records for 100{,}000 distinct benchmark PIDs but obtained live snapshots for only 30 of them. A snapshot and an exit record answer different questions, even when they describe the same workload.
+
+This paper makes three contributions: it separates process discovery, resource measurement, and record delivery as distinct sources of observability loss; it describes a collector that combines complementary interfaces without treating their measurements as equivalent; and it uses a short-lived process workload and a kernel build to examine what those interfaces actually record.
+
+\section{The Observability--Cost Trade-off}
+\label{sec:tradeoff}
+
+\subsection{Could a receiver keep up?}
+
+Suppose the operating system exposed every event and resource measurement a monitor wanted. The next question would be whether the receiver could keep up. Receiving a notification is only the first step: the monitor must decode it, update its state, and retain or export the result. If events arrive faster than it can service them, the backlog grows for the duration of the burst. A finite buffer absorbs a temporary backlog, but it cannot sustain an input rate above the receiver's service rate. Blocking or buffering moves the cost; dropping records sacrifices information. An average event rate alone tells us little about either outcome.
+
+Figure~\ref{fig:monitoring-overview} contrasts two alternatives. A push interface can deliver life-cycle transitions as they occur, but reporting every change in CPU or memory would create a much larger stream. A pull interface lets the monitor choose what to read and when, but the state it wants may disappear between reads. A third option is to report selected totals at exit. This compresses an entire lifetime into one record and preserves some measurements that would otherwise vanish, at the cost of losing their timing within that lifetime.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.94cm,y=0.70cm, every node/.style={font=\small}]
+    \draw[->] (0,0) -- (8.05,0) node[below left] {time};
+    \foreach \x in {0.65,5.9} {
+      \draw[gray,densely dashed] (\x,-0.12) -- (\x,1.8);
+      \node[above] at (\x,1.8) {poll};
+    }
+    \draw[very thick] (1.85,0.84) -- (4.35,0.84);
+    \fill (1.85,0.84) circle (2pt) node[below=2pt] {start};
+    \fill (4.35,0.84) circle (2pt) node[below=2pt] {exit};
+    \node[above=2pt] at (3.1,0.84) {process alive};
+    \draw (5.15,-0.08) -- (5.15,0.08);
+    \node[below=2pt,align=center] at (5.15,-0.08) {monitor handles\\start notice};
+  \end{tikzpicture}
+  \caption{A process can start and exit between polls. A delivered start notice still cannot recover live metrics if the monitor handles it after exit. Exit accounting can preserve selected totals, not a resource history.}
+  \label{fig:observation-gap}
+\end{figure}
+
+\paragraph{Discovery is not measurement.}
+Figure~\ref{fig:observation-gap} shows a process that completes between polls. If instantaneous polls are spaced by $T$ and a process of lifetime $L$ starts at a uniformly random phase relative to the polling schedule, the probability that a poll intersects its lifetime is $\min(1,L/T)$. This is an idealized baseline, not a prediction for a real collector: scans take time, arrivals can occur in bursts, and a live process can disappear before its counters are read. A creation event avoids the polling-phase problem but does not remove the race between reading and exit.
+
+\paragraph{Completeness depends on the question.}
+A single CPU total may be enough to attribute cumulative work, whereas diagnosing a peak in resident memory requires observations during the relevant interval. More frequent snapshots improve temporal resolution but do not guarantee that a short peak is seen. Exit records improve coverage for fields the operating system retains; a field absent from those records is unknown, not zero. Similarly, a collector timestamp marks when the collector observed or handled a record, not necessarily when the underlying transition happened.
+
+\paragraph{Cost follows both reads and bursts.}
+A scan of $N$ monitored processes every $T$ seconds requires roughly $N/T$ process reads per second if the set stays stable. Event-driven work scales instead with the rate of delivered events and the work performed per event. A low average rate can still mask bursts that fill a receive queue before a consumer can drain it. We therefore view the operating point as a choice of which metrics to sample, at what cadence, and which information to retain at exit. The comparison must account for both information retained and interference with the workload.
+
+\subsection{What Linux exposes}
+
+Linux's \texttt{procfs} is a pseudo-filesystem: per-process files expose kernel state through ordinary file reads rather than through files stored on disk~\cite{procfs}. The interface is useful precisely because a monitor can pull selected counters without consuming a stream of every change. The other side of that design is that the per-PID files we use do not notify the reader when a counter changes or supply a process-event stream. A monitor relying on these files must enumerate and read them periodically; a process that appears and exits between scans can leave no readable footprint. Linux separately provides process connector events and taskstats through Netlink. These expose different information and have different access requirements from reading \texttt{procfs}.
+
+\section{KernelInsight Design}
+\label{sec:design}
+
+KernelInsight implements this split on Linux. The process connector and the periodic directory scan feed a live PID set, which drives live resource sampling. The taskstats listener bypasses that set: it sends an exit record to the writer even if the sampler never observed that task. Table~\ref{tab:collection-paths} summarizes what each path contributes.
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}p{0.24\columnwidth}p{0.30\columnwidth}p{0.34\columnwidth}@{}}
+    \hline
+    Path & What it records & Limits in this setup \\
+    \hline
+    \texttt{procfs} reads & Live CPU, RSS, and scheduler counters & Readable PIDs only; snapshots can miss short lifetimes \\
+    Netlink process connector & Fork, exec, and exit notifications & Privileged subscription; no resource history \\
+    Netlink taskstats & Per-task exit totals, including CPU and runnable wait & Privileged subscription; no RSS in the exported exit record \\
+    \hline
+  \end{tabular}
+  \caption{KernelInsight's collection paths and their limits. Privilege refers to the subscriptions used in our evaluation, not to every use of Netlink.}
+  \label{tab:collection-paths}
+\end{table}
+
+\paragraph{Discovering live processes.}
+Process connector notifications received over Netlink inform the monitor of forks, execs, and exits. The collector uses these notifications to add, refresh, or remove entries from its live PID set. Periodic enumeration of \texttt{/proc} provides a discovery path even when notifications are unavailable. In the current implementation, the discovery thread waits 100~ms between sweeps, separately from the configurable resource-sampling interval. Faster discovery does not mean faster resource sampling: an add can be handled after the process is gone, or a discovered process can exit before the next resource read.
+
+\paragraph{Sampling resource state.}
+The collector periodically reads per-PID \texttt{stat}, \texttt{status}, and \texttt{schedstat} files~\cite{procfs,schedstats}. These provide cumulative user and system CPU time, resident memory, and scheduler counters, respectively. CPU utilization is derived from the change in cumulative CPU time over the elapsed interval between two valid observations of the same process. The scheduler counters distinguish time executing on CPU from time spent runnable but waiting. Live samples also carry a process start time, which helps distinguish successive lifetimes when a numeric PID is reused.
+
+\paragraph{Preserving exit totals.}
+The collector subscribes to the kernel's taskstats interface over generic Netlink~\cite{taskstats}. It emits per-task exit records rather than mixing them with thread-group aggregates. The records include CPU totals and selected scheduling and fault counters. The exported exit rows do not provide resident memory or a process start time. Their CPU totals are in microseconds, whereas live \texttt{/proc} CPU counters are in clock ticks. We keep the source distinction and do not interpret an exit total as an interval utilization sample or assume that per-task and live process-level records have the same scope.
+
+\paragraph{Operating without administrator privileges.}
+In our setup, subscribing to the process connector and the taskstats exit stream required privileges that a regular user did not have. KernelInsight attempts the two subscriptions separately and continues reading the pseudo-filesystem if either is unavailable, subject to normal file permissions and PID visibility. This is important in our HPC setting: a researcher can typically launch and inspect a job but cannot assume administrative access to compute nodes. We therefore evaluate the no-\texttt{sudo} configuration as a deployment case in its own right, rather than treating it as a failed privileged run.
+
+\paragraph{Bounding collection work.}
+The sampling and taskstats paths send records to the writer using bounded pools of reusable records. When the taskstats pool is full, the listener skips a record rather than letting pending allocations grow without bound. This policy trades completeness for bounded in-flight storage. Socket overflow can also cause loss before the listener sees a record. The current exports do not identify which stage accounts for a missing record, so we treat the output as an observation rather than as ground truth.
+
+\section{Evaluation}
+\label{sec:evaluation}
+
+\paragraph{Setup.}
+We ran KernelInsight, atop~\cite{atop}, and Meta's Below~\cite{below} on a virtual machine configured with four vCPUs and 4~GB of RAM. Each monitor used a nominal one-second polling interval. We ran two workloads with and without elevated privileges, running the monitors separately under the same VM configuration and workload protocol. The one-second setting controls the intended resource-sampling cadence, not the discovery scan, asynchronous exit collection, or the time range covered by an export. Running each workload with and without \texttt{sudo} tests the two deployment configurations; it is not a controlled ablation of one kernel interface.
+
+The first workload requests 100{,}000 launches of a short-lived executable, \texttt{simulate.exe}. Sixteen dispatchers each allow up to 32 outstanding children, so the workload stresses turnover rather than creating 100{,}000 concurrent processes. The second workload builds the Linux kernel, mixing longer-running build workers with short-lived commands. For the benchmark we count distinct numeric PIDs matching the executable name; for the build we report all exported PIDs, including background activity, because the exports do not contain a common build-only identity set. Counts are per export, not independently verified recall; they can merge reused PIDs. The available files do not establish run-to-run variability.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.96\columnwidth]{benchmark_pid_coverage.pdf}
+  \caption{Distinct \texttt{simulate.exe} PIDs in the exported benchmark data. The scale keeps both small counts and zero visible. The comparison is between separate runs; 100{,}000 is the requested launch count.}
+  \label{fig:benchmark-pids}
+\end{figure}
+
+\subsection{RQ1: What can a user observe without elevated privileges?}
+
+Without elevated privileges, the exports contained 37 benchmark PIDs for KernelInsight, six for atop, and none for Below (Figure~\ref{fig:benchmark-pids}). KernelInsight's 37 came from live \texttt{/proc} samples; atop's six were reported as zombies. With elevated privileges, KernelInsight and atop each exported 100{,}000 distinct benchmark PIDs, matching the requested launch count, while the Below export contained 49{,}193.
+
+For an unprivileged user, the sampler still provided useful live metrics for processes that lasted long enough to be read, but the benchmark shows what this configuration cannot offer: a reliable list of short-lived children. The counts across privileged and unprivileged runs characterize the available configurations, not the isolated effect of changing the user ID.
+
+\subsection{RQ2: What does exit accounting add to live sampling?}
+
+Within the same privileged KernelInsight capture, live resource reads covered only 30 benchmark PIDs, all of which also appeared among the 100{,}000 distinct PIDs in the exit stream (Table~\ref{tab:benchmark-paths}). Thus 99{,}970 benchmark PIDs were visible only through exit accounting. That gain comes from preserving a record at termination, not from raising the live sampling rate.
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}lrrr@{}}
+    \hline
+    Access & Live & Exit & Exit only \\
+    \hline
+    Unprivileged & 37 & 0 & 0 \\
+    Privileged & 30 & 100{,}000 & 99{,}970 \\
+    \hline
+  \end{tabular}
+  \caption{Distinct benchmark PIDs in KernelInsight's live and exit paths. The live and exit columns overlap in the privileged run.}
+  \label{tab:benchmark-paths}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{02_benchmark_receipt_burst.png}
+  \caption{Exit records received by KernelInsight during the privileged benchmark, grouped in 100~ms bins. The timestamp is taken by the receiver, not at process creation or exact termination.}
+  \label{fig:receipt-burst}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{benchmark_exit_wait.png}
+  \caption{Distribution of recorded lifetime runnable wait for the 100{,}000 privileged benchmark exit records. The distribution includes reported zero values.}
+  \label{fig:exit-wait}
+\end{figure}
+
+The exit stream arrived in bursts: the busiest 100~ms bin contained 1{,}176 received records (Figure~\ref{fig:receipt-burst}). This is a measured arrival burst at the monitor, not an estimate of the kernel's emission rate or the listener's maximum throughput. The records also preserve more than a PID. The recorded 95th percentiles of lifetime CPU time and runnable wait were 4~ms and 1.83~ms, respectively (Figure~\ref{fig:exit-wait} shows the latter distribution). These are separate distributions, not measurements of the same percentile task. Neither recovers a live RSS history.
+
+\subsection{RQ3: What does each export retain during a kernel build?}
+
+Table~\ref{tab:build-coverage} summarizes the build captures. KernelInsight and atop each exported about 97{,}000 distinct PIDs in the privileged runs, compared with fewer than 10{,}000 each without elevated privileges. The similar privileged counts show that both exports retain substantial process activity. They do not establish which collector captured a greater share of build processes: the totals include background processes and the observation windows differ.
+
+\paragraph{Why the Below export contains fewer processes.}
+Below is not a polling-only monitor. Its source includes an optional eBPF exit path that stores records in a PID map; at each collection step, it drains that map and merges the records with live \texttt{/proc} data~\cite{below}. Every Below CSV available here contains only one distinct sample timestamp. All 49{,}193 benchmark matches in the privileged Below CSV are marked \texttt{DEAD}, so exit accounting contributed records even though the file does not expose a sequence of intervals. A one-timestamp export does not establish what was captured outside that sample. Without the full Below recording or its lost-event counters, we cannot tell how much of the gap came from the export window versus loss during collection.
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}lrrl@{}}
+    \hline
+    Monitor & No sudo & Sudo & Sudo span \\
+    \hline
+    KernelInsight & 7{,}441 & 97{,}465 & 1{,}007~s \\
+    atop & 9{,}622 & 97{,}335 & 931~s \\
+    Below & 104 & 122 & One timestamp \\
+    \hline
+  \end{tabular}
+  \caption{Distinct PIDs in the kernel-build exports, including background processes. The privileged span is the interval between the first and last exported timestamps, not build duration.}
+  \label{tab:build-coverage}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{build_rss_over_time.png}
+  \caption{Resident memory across the live processes observed in each privileged build export. Time is relative to each export, so Below's single point is not synchronized with the KernelInsight curve. An absent trace does not mean zero memory.}
+  \label{fig:build-rss}
+\end{figure}
+
+The exports also differ in which questions they support. KernelInsight's live samples support a time series of observed process RSS (Figure~\ref{fig:build-rss}); the available Below export provides one point, and the atop export contains no RSS field. The curve describes each bin's observed process population, which can change over time. It cannot recover an individual process's memory peak or establish a difference in host-wide memory use.
+
+\subsection{RQ4: What can these runs tell us about monitoring footprint?}
+
+We inspected the resident memory of the named monitor processes in their own privileged exports (Table~\ref{tab:monitor-rss}). KernelInsight's sampled median was 19.3~MiB during the short-lived benchmark and 41.0~MiB during the build. Below's single snapshots were 114.9~MiB and 30.4~MiB, respectively; they are not estimates of run-wide average memory. The atop exports contain process CPU records but no RSS. The table does not include helper processes, kernel buffers, or system-wide memory costs and cannot rank total collector overhead.
+
+\begin{table}[t]
+  \centering\small
+  \begin{tabular}{@{}lrr@{}}
+    \hline
+    Monitor & Short-lived benchmark & Kernel build \\
+    \hline
+    KernelInsight (median) & 19.3 (14) & 41.0 (967) \\
+    Below (one sample) & 114.9 (1) & 30.4 (1) \\
+    atop & Not recorded & Not recorded \\
+    \hline
+  \end{tabular}
+  \caption{Named monitor process RSS in MiB during the privileged runs. Parentheses give the number of live RSS samples. These values are process measurements, not whole-monitor overhead.}
+  \label{tab:monitor-rss}
+\end{table}
+
+The supplied CPU and memory time series summarize the live processes each monitor happened to observe. They are useful for describing what each export makes visible, but the populations and time windows differ. In particular, those CPU curves do not isolate the collectors' own work, and the exports do not include an unmonitored baseline. We therefore do not infer a CPU-overhead ranking or a slowdown from them.
+
+\section{Measuring the Operating Point}
+\label{sec:operating-point}
+
+At the one-second operating point tested here, exit accounting preserved benchmark PID coverage without requiring a faster live polling interval. The measurements do not establish an optimal interval, an overhead bound, or a causal effect on workload runtime. To locate a useful operating point, a controlled comparison should hold the workload fixed while varying polling cadence and exit-record buffering, and compare against the same workload with monitoring disabled. A workload-side log of successful launches and completions would provide a denominator for coverage. Counters at the socket, decoder, record pool, and writer would help distinguish records never received from those dropped or not persisted after receipt.
+
+Coverage alone is not enough to select a configuration. The same sweep should report monitoring CPU and memory costs and changes in workload completion time, alongside per-metric coverage and sampling resolution. The useful result is a set of configurations that trade one quantity for another: for example, a configuration that obtains nearly the same exit coverage at lower monitoring cost may be preferable even if it samples live memory less often. The right choice depends on whether the diagnosis needs a lifetime total or a temporal profile.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+A process notification, a live sample, and an exit record are different observations. Combining them recovers information that any one source can miss, but it does not make the record complete or the collection free. KernelInsight exposes this distinction in practice: exit accounting made tens of thousands of short-lived benchmark PIDs visible that periodic snapshots did not capture, while live sampling supplied measurements absent from the exit records. The goal is not to observe every change. It is to retain the measurements that answer the diagnostic question at a cost the workload can tolerate.
+
+% %-------------------------------------------------------------------------------
+% \section{Introduction}
+% %-------------------------------------------------------------------------------
+
+% A paragraph of text goes here. Lots of text. Plenty of interesting
+% text. Text text text text text text text text text text text text text
+% text text text text text text text text text text text text text text
+% text text text text text text text text text text text text text text
+% text text text text text text text.
+% More fascinating text. Features galore, plethora of promises.
+
+% %-------------------------------------------------------------------------------
+% \section{Footnotes, Verbatim, and Citations}
+% %-------------------------------------------------------------------------------
+
+% Footnotes should be places after punctuation characters, without any
+% spaces between said characters and footnotes, like so.%
+% \footnote{Remember that USENIX format stopped using endnotes and is
+%   now using regular footnotes.} And some embedded literal code may
+% look as follows.
+
+% \begin{verbatim}
+% int main(int argc, char *argv[])
+% {
+%     return 0;
+% }
+% \end{verbatim}
+
+% Now we're going to cite somebody. Watch for the cite tag. Here it
+% comes. Arpaci-Dusseau and Arpaci-Dusseau co-authored an excellent OS
+% book, which is also really funny~\cite{arpaciDusseau18:osbook}, and
+% Waldspurger got into the SIGOPS hall-of-fame due to his seminal paper
+% about resource management in the ESX hypervisor~\cite{waldspurger02}.
+
+% The tilde character (\~{}) in the tex source means a non-breaking
+% space. This way, your reference will always be attached to the word
+% that preceded it, instead of going to the next line.
+
+% And the 'cite' package sorts your citations by their numerical order
+% of the corresponding references at the end of the paper, ridding you
+% from the need to notice that, e.g, ``Waldspurger'' appears after
+% ``Arpaci-Dusseau'' when sorting references
+% alphabetically~\cite{waldspurger02,arpaciDusseau18:osbook}.
+
+% It'd be nice and thoughtful of you to include a suitable link in each
+% and every bibtex entry that you use in your submission, to allow
+% reviewers (and other readers) to easily get to the cited work, as is
+% done in all entries found in the References section of this document.
+
+% Now we're going take a look at Section~\ref{sec:figs}, but not before
+% observing that refs to sections and citations and such are colored and
+% clickable in the PDF because of the packages we've included.
+
+% %-------------------------------------------------------------------------------
+% \section{Floating Figures and Lists}
+% \label{sec:figs}
+% %-------------------------------------------------------------------------------
+
+
+% %---------------------------
+% \begin{figure}
+% \begin{center}
+% \begin{tikzpicture}
+%   \draw[thin,gray!40] (-2,-2) grid (2,2);
+%   \draw[<->] (-2,0)--(2,0) node[right]{$x$};
+%   \draw[<->] (0,-2)--(0,2) node[above]{$y$};
+%   \draw[line width=2pt,blue,-stealth](0,0)--(1,1)
+%         node[anchor=south west]{$\boldsymbol{u}$};
+%   \draw[line width=2pt,red,-stealth](0,0)--(-1,-1)
+%         node[anchor=north east]{$\boldsymbol{-u}$};
+% \end{tikzpicture}
+% \end{center}
+% \caption{\label{fig:vectors} Text size inside figure should be as big as
+%   caption's text. Text size inside figure should be as big as
+%   caption's text. Text size inside figure should be as big as
+%   caption's text. Text size inside figure should be as big as
+%   caption's text. Text size inside figure should be as big as
+%   caption's text. }
+% \end{figure}
+% %% %---------------------------
+
+
+% Here's a typical reference to a floating figure:
+% Figure~\ref{fig:vectors}. Floats should usually be placed where latex
+% wants then. Figure\ref{fig:vectors} is centered, and has a caption
+% that instructs you to make sure that the size of the text within the
+% figures that you use is as big as (or bigger than) the size of the
+% text in the caption of the figures. Please do. Really.
+
+% In our case, we've explicitly drawn the figure inlined in latex, to
+% allow this tex file to cleanly compile. But usually, your figures will
+% reside in some file.pdf, and you'd include them in your document
+% with, say, \textbackslash{}includegraphics.
+
+% Lists are sometimes quite handy. If you want to itemize things, feel
+% free:
+
+% \begin{description}
+
+% \item[fread] a function that reads from a \texttt{stream} into the
+%   array \texttt{ptr} at most \texttt{nobj} objects of size
+%   \texttt{size}, returning returns the number of objects read.
+
+% \item[Fred] a person's name, e.g., there once was a dude named Fred
+%   who separated usenix.sty from this file to allow for easy
+%   inclusion.
+% \end{description}
+
+% \noindent
+% The noindent at the start of this paragraph in its tex version makes
+% it clear that it's a continuation of the preceding paragraph, as
+% opposed to a new paragraph in its own right.
+
+
+% \subsection{LaTeX-ing Your TeX File}
+% %-----------------------------------
+
+% People often use \texttt{pdflatex} these days for creating pdf-s from
+% tex files via the shell. And \texttt{bibtex}, of course. Works for us.
+
+% %-------------------------------------------------------------------------------
+% \section*{Acknowledgments}
+% %-------------------------------------------------------------------------------
+
+% The USENIX latex style is old and very tired, which is why
+% there's no \textbackslash{}acks command for you to use when
+% acknowledging. Sorry.
+
+% %-------------------------------------------------------------------------------
+% \section*{Availability}
+% %-------------------------------------------------------------------------------
+
+% USENIX program committees give extra points to submissions that are
+% backed by artifacts that are publicly available. If you made your code
+% or data available, it's worth mentioning this fact in a dedicated
+% section.
+
+%-------------------------------------------------------------------------------
+\begin{thebibliography}{9}
+\bibitem{procfs}
+Linux kernel documentation. \emph{The /proc Filesystem}.
+\url{https://docs.kernel.org/filesystems/proc.html}.
+
+\bibitem{schedstats}
+Linux kernel documentation. \emph{Scheduler Statistics}.
+\url{https://docs.kernel.org/scheduler/sched-stats.html}.
+
+\bibitem{taskstats}
+Linux kernel documentation. \emph{Per-task Statistics Interface}.
+\url{https://docs.kernel.org/accounting/taskstats.html}.
+
+\bibitem{atop}
+Atop project. \emph{Atop: Advanced System and Process Monitor}.
+\url{https://github.com/Atoptool/atop}.
+
+\bibitem{below}
+Below project. \emph{Below: A Time Traveling Resource Monitor}.
+\url{https://github.com/facebookincubator/below}.
+\end{thebibliography}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\end{document}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%%  LocalWords:  endnotes includegraphics fread ptr nobj noindent
+%%  LocalWords:  pdflatex acks
